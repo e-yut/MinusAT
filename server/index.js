@@ -1137,7 +1137,8 @@ http.createServer(app).listen(HTTP_PORT, () => {
 });
 if (process.env.MINUSAT_NO_HTTPS !== '1') {
   tlsOptions().then((opts) => {
-    https.createServer(opts, app).listen(HTTPS_PORT, () => {
+    https.createServer(opts, app).on('error', (e) => console.error(`  HTTPS could not be started on port ${HTTPS_PORT}: ${e.message}`)).listen(HTTPS_PORT, () => {
+      if (process.env.MINUSAT_URL) console.log(`  Lab link      : ${process.env.MINUSAT_URL}  (accept the certificate warning once)`);
       for (const a of lanAddresses()) console.log(`  Phone camera  : https://${a}:${HTTPS_PORT}  (accept the certificate warning once)`);
       console.log('\n  Keep this window open. Press Ctrl+C to stop.\n');
     });
