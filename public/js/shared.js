@@ -1,6 +1,6 @@
 // Shared between browser and server.
 export const APP_NAME = 'MinusAT';
-export const APP_VERSION = 'v0.4';
+export const APP_VERSION = 'v0.5';
 
 export const BOX_KINDS = {
   '81': { label: '81-place cryobox (9 × 9)', short: '81', rows: 9, cols: 9 },

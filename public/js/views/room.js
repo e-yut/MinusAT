@@ -6,6 +6,7 @@ import { confirmMove, resetMoveBypass, makeDraggable, moveDrawer, duplicateDrawe
 
 const view = { eqId: null, open: new Set(), locked: false };
 const WALLS = ['solid', 'translucent', 'hidden'];
+const DROPS = '.boxdrop, .tablezone';
 const HELP = 'Drag to orbit · middle-click or two-finger drag to pan · scroll or pinch to zoom';
 
 export const boxKindOptions = () => Object.entries(BOX_KINDS).map(([k, v]) => [k, v.label]);
@@ -36,7 +37,7 @@ export function bagForm({ bag, equipment_id = null, tier = null, after }) {
   const g0 = bag?.group_id ?? (isAdmin() ? '' : S.user.group_id);
   formModal({
     title: bag ? 'Edit bag' : 'New sample bag',
-    intro: bag ? null : 'Bags hold loose samples. Drag a bag onto any freezer shelf that has no racks.',
+    intro: bag ? null : 'Bags hold loose samples. Drag a bag onto any freezer shelf with a free rack place, or onto a side table.',
     fields: [
       { key: 'name', label: 'Bag name / label', value: bag?.name, full: true, attrs: { required: true, maxLength: 80 } },
       isAdmin() ? { key: 'group_id', label: 'Research group', type: 'select', options: groupOptions(), value: g0 } : null,
@@ -70,8 +71,9 @@ export async function render(main, { query }) {
   main.append(h('div', { class: 'room' }, stage, side));
 
   let scene = null;
+  let auto = null, pend = 0;
   try {
-    scene = new RoomScene(stage, { tip, onPick, onDrop: (d) => (d.tableEqId != null ? dropOnTable(d.boxId, d.tableEqId) : dropBox(d.boxId, d.rackId, d.drawer, d.pos)) });
+    scene = new RoomScene(stage, { tip, onPick, onDrop: (d) => (d.bagId != null ? dropBag(d.bagId, d) : d.tableEqId != null ? dropOnTable(d.boxId, d.tableEqId) : dropBox(d.boxId, d.rackId, d.drawer, d.pos)) });
     stage.__scene = scene;
     scene.wallMode = walls;
     scene.setData(S.data);
@@ -155,6 +157,59 @@ export async function render(main, { query }) {
     } catch (err) { oops(err); }
   }
   // Any number of drawers can be pulled out at once: a click opens one, a second click closes it.
+  // Bags go on any shelf that still has a free rack place, on a side table, or out of the freezer (no target).
+  async function dropBag(bagId, { eqId = null, tier = null, tableEqId = null }) {
+    const bag = S.data.bags.find((b) => b.id === bagId);
+    if (!bag) return;
+    if (!canEdit(bag.group_id)) return toast('You can only move bags of your own research group.', true);
+    if (tableEqId != null ? bag.table_eq_id === tableEqId : (bag.table_eq_id == null && eqId === bag.equipment_id && tier === bag.tier)) return;
+    const eq = S.data.equipment.find((e) => e.id === (tableEqId ?? eqId));
+    if ((tableEqId != null || eqId != null) && !eq) return;
+    if (tableEqId == null && eqId != null && S.data.racks.filter((r) => r.equipment_id === eqId && r.tier === tier).length >= eq.slots) {
+      return toast(`Shelf ${tier} is full of racks. Bags need a shelf with a free place.`, true);
+    }
+    const where = tableEqId != null ? `on the table next to ${eq.name}` : eqId != null ? `on shelf ${tier} of ${eq.name}` : null;
+    if (!await confirmMove(where ? `Put bag "${bag.name}" ${where}?` : `Take bag "${bag.name}" out of the freezer?`)) return;
+    try {
+      await api('PUT', `/bags/${bag.id}`, tableEqId != null ? { table_eq_id: tableEqId } : { equipment_id: eqId, tier });
+      toast(where ? `Bag placed ${where}` : 'Bag taken out of the freezer');
+      await reload();
+    } catch (err) { oops(err); }
+  }
+  // While a box is dragged over a closed drawer, the drawer opens by itself; it closes again when the box moves away.
+  // The panel is not redrawn for this (that would destroy the box being dragged): a temporary list is inserted instead.
+  function closeAuto() {
+    clearTimeout(pend); pend = 0;
+    if (!auto) return;
+    clearTimeout(auto.timer);
+    auto.list.remove(); auto.chip.classList.remove('auto');
+    auto = null;
+    scene?.setAutoDrawer(null);
+  }
+  function openAuto(key, chip) {
+    closeAuto();
+    if (!chip.isConnected || view.open.has(key)) return;
+    const [rackId, n] = key.split(':').map(Number), r = S.data.racks.find((x) => x.id === rackId);
+    if (!r) return;
+    const list = h('div', { class: 'drawer-boxes auto' });
+    for (let p = 1; p <= r.depth; p++) {
+      const b = S.data.boxes.find((x) => x.rack_id === rackId && x.drawer === n && x.pos === p);
+      list.append(h('div', { class: 'item boxdrop', dataset: { rack: rackId, drawer: n, pos: p }, style: { cursor: 'default', borderStyle: b ? 'solid' : 'dashed' } },
+        b ? h('i', { class: 'dot', style: { background: b.color } }) : null,
+        h('span', { class: `grow${b ? '' : ' muted'}` }, `D${n} · place ${p}${p === 1 ? ' (front)' : ''}: ${b ? b.name : 'empty — drop here'}`)));
+    }
+    chip.parentElement.after(list);
+    chip.classList.add('auto');
+    auto = { key, list, chip, timer: 0 };
+    scene?.setAutoDrawer(key);
+  }
+  function hoverDrop(z) {
+    const key = z?.dataset.rack && z.dataset.drawer ? `${z.dataset.rack}:${z.dataset.drawer}` : null;
+    clearTimeout(pend); pend = 0;
+    if (auto && key === auto.key) { clearTimeout(auto.timer); auto.timer = 0; return; }
+    if (auto && !auto.timer) auto.timer = setTimeout(closeAuto, 350);
+    if (key && z.matches('.chip') && !view.open.has(key)) pend = setTimeout(() => openAuto(key, z), 220);
+  }
   function toggleDrawer(rackId, drawer) {
     const key = `${rackId}:${drawer}`, was = view.open.has(key);
     if (was) view.open.delete(key); else view.open.add(key);
@@ -180,19 +235,20 @@ export async function render(main, { query }) {
   }
 
   function draw() {
+    closeAuto();
     clear(hud);
     if (view.eqId != null) {
       if (view.open.size > 1) hud.append(h('button', { class: 'btn sm', 'data-act': 'close-drawers', onclick: closeDrawers }, `▤ Close ${view.open.size} drawers`));
       hud.prepend(h('button', { class: 'btn sm', 'data-act': 'exit', onclick: exitFreezer }, '⏏ Exit freezer'),
         h('button', { class: `btn sm${view.locked ? ' on' : ''}`, 'data-act': 'lock', 'aria-pressed': String(view.locked),
-          title: view.locked ? 'The camera is locked: drag boxes to move them. Click to free the camera again.' : 'Lock the camera so that boxes can be dragged and dropped.',
-          onclick: () => setLocked(!view.locked) }, view.locked ? '🔒 View locked · drag boxes' : '🔓 Lock view'));
+          title: view.locked ? 'The camera is locked: drag boxes and bags to move them. Click to free the camera again.' : 'Lock the camera so that boxes and bags can be dragged and dropped.',
+          onclick: () => setLocked(!view.locked) }, view.locked ? '🔒 View locked · drag boxes & bags' : '🔓 Lock view'));
     }
     hud.append(h('button', { class: 'btn sm', 'data-act': 'walls', title: 'Show walls and doors solid, translucent or hidden',
       onclick: () => setWalls(WALLS[(WALLS.indexOf(walls) + 1) % WALLS.length]) }, `▧ Walls: ${walls}`));
     if (isAdmin()) hud.append(h('a', { class: 'btn sm', href: '#/plan', 'data-tut': 'plan-btn' }, '✎ Floor plan'));
     help.textContent = view.eqId == null ? `${HELP} · click a freezer to open it`
-      : view.locked ? 'View locked · drag a box onto another place, drawer or the side table to move it · unlock to move the camera'
+      : view.locked ? 'View locked · drag a box onto a drawer (it opens by itself), a place or the side table · drag a bag onto free shelf space or the table · unlock to move the camera'
         : `${HELP} · click drawers to pull them out, click again to push them back`;
     clear(side);
     if (view.eqId == null) drawRoom(); else drawFreezer(S.data.equipment.find((e) => e.id === view.eqId));
@@ -200,41 +256,12 @@ export async function render(main, { query }) {
 
   function bagChip(bag) {
     const editable = canEdit(bag.group_id);
-    const chip = h('button', { class: 'chip bag', title: editable ? 'Drag onto a rack-free shelf or a side table, or click to open' : 'Open bag' },
+    const chip = h('button', { class: 'chip bag', title: editable ? 'Drag onto a shelf with free space or a side table, or click to open' : 'Open bag', onclick: () => go(`#/bag/${bag.id}`) },
       h('i', { class: 'dot', style: { background: bag.color } }), h('span', { class: 'ellip' }, bag.name), h('span', { class: 'muted small' }, bag.n));
-    let start = null, ghost = null, zone = null;
-    const zoneAt = (e) => document.elementFromPoint(e.clientX, e.clientY)?.closest('.bagzone') || null;
-    chip.addEventListener('pointerdown', (e) => { if (e.button === 0) { start = { x: e.clientX, y: e.clientY }; chip.setPointerCapture(e.pointerId); } });
-    chip.addEventListener('pointermove', (e) => {
-      if (!start || !editable) return;
-      if (!ghost && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 7) {
-        ghost = chip.cloneNode(true); ghost.classList.add('bag-ghost'); document.body.append(ghost);
-      }
-      if (!ghost) return;
-      ghost.style.left = `${e.clientX + 8}px`; ghost.style.top = `${e.clientY + 8}px`;
-      const z = zoneAt(e);
-      if (z !== zone) { zone?.classList.remove('over'); zone = z; zone?.classList.add('over'); }
-    });
-    const end = async (e, cancelled) => {
-      if (!start) return;
-      start = null;
-      if (!ghost) { if (!cancelled) go(`#/bag/${bag.id}`); return; }
-      ghost.remove(); ghost = null;
-      const z = zone; zone = null; z?.classList.remove('over');
-      if (cancelled || !z) return;
-      const equipment_id = z.dataset.eq ? Number(z.dataset.eq) : null;
-      const tier = z.dataset.tier ? Number(z.dataset.tier) : null;
-      const table = z.dataset.table ? Number(z.dataset.table) : null;
-      if (table != null ? bag.table_eq_id === table : (bag.table_eq_id == null && equipment_id === bag.equipment_id && tier === bag.tier)) return;
-      try {
-        if (table != null) { await api('PUT', `/bags/${bag.id}`, { table_eq_id: table }); toast('Bag placed on the side table'); }
-        else { await api('PUT', `/bags/${bag.id}`, { equipment_id, tier }); toast(equipment_id ? `Bag placed on shelf ${tier}` : 'Bag taken out of the freezer'); }
-        await reload();
-      } catch (err) { oops(err); }
-    };
-    chip.addEventListener('pointerup', (e) => end(e, false));
-    chip.addEventListener('pointercancel', (e) => end(e, true));
-    chip.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(`#/bag/${bag.id}`); });
+    if (editable) {
+      makeDraggable(chip, { targets: '.bagzone', onDrop: (z) => dropBag(bag.id, {
+        eqId: z.dataset.eq ? Number(z.dataset.eq) : null, tier: z.dataset.tier ? Number(z.dataset.tier) : null, tableEqId: z.dataset.table ? Number(z.dataset.table) : null }) });
+    }
     return chip;
   }
 
@@ -339,8 +366,9 @@ export async function render(main, { query }) {
     modal({ title: `Photos · ${title}`, body: photoStrip(entity, id, editable) });
   }
 
-  const DROPS = '.boxdrop, .tablezone';
-  const dropTo = (b) => (z) => (z.dataset.table ? dropOnTable(b.id, Number(z.dataset.table)) : dropBox(b.id, Number(z.dataset.rack), Number(z.dataset.drawer), z.dataset.pos ? Number(z.dataset.pos) : null));
+  function dropTo(b) {
+    return (z) => (z.dataset.table ? dropOnTable(b.id, Number(z.dataset.table)) : dropBox(b.id, Number(z.dataset.rack), Number(z.dataset.drawer), z.dataset.pos ? Number(z.dataset.pos) : null));
+  }
   function boxItem(b, where) {
     const mine = canEdit(b.group_id);
     const item = h('a', { class: 'item', href: `#/box/${b.id}`, dataset: { box: b.id } }, h('i', { class: 'dot', style: { background: b.color } }),
@@ -353,7 +381,7 @@ export async function render(main, { query }) {
       view.locked && mine ? '⠿' : '›');
     if (view.locked && mine) {
       item.title = 'Drag onto an empty place, another drawer or the side table';
-      makeDraggable(item, { targets: DROPS, onDrop: dropTo(b) });
+      makeDraggable(item, { targets: DROPS, onDrop: dropTo(b), onHover: hoverDrop });
     }
     return item;
   }
@@ -378,26 +406,27 @@ export async function render(main, { query }) {
       e.notes ? h('p', { class: 'small' }, e.notes) : '',
       h('div', { class: 'modebar' },
         h('button', { class: `btn sm${view.locked ? '' : ' on'}`, 'data-mode': 'camera', 'aria-pressed': String(!view.locked), onclick: () => setLocked(false) }, '🎥 Free camera'),
-        h('button', { class: `btn sm${view.locked ? ' on' : ''}`, 'data-mode': 'move', 'aria-pressed': String(view.locked), onclick: () => setLocked(true) }, '✥ Drag & drop boxes')),
-      view.locked ? h('p', { class: 'hint' }, `View locked: open one or more drawers, then drag a box onto an empty place, onto another drawer (D1, D2 …)${e.side_table ? ' or onto the side table' : ''}, here or in the 3D view.`) : null);
+        h('button', { class: `btn sm${view.locked ? ' on' : ''}`, 'data-mode': 'move', 'aria-pressed': String(view.locked), onclick: () => setLocked(true) }, '✥ Drag & drop boxes & bags')),
+      view.locked ? h('p', { class: 'hint' }, `View locked: drag a box onto a drawer (D1, D2 …) – hold it there and the drawer opens so you can pick a place – ${e.side_table ? 'or onto the side table. Drag bags onto any free shelf space or the table' : 'and drag bags onto any free shelf space'}, here or in the 3D view.`) : null);
 
     for (let t = 1; t <= e.tiers; t++) {
       const racks = d.racks.filter((r) => r.equipment_id === e.id && r.tier === t);
       const bags = d.bags.filter((b) => b.equipment_id === e.id && b.tier === t);
       const body = h('div', { class: 'body' });
+      const free = e.slots - racks.length;
       const firstFree = () => { for (let s = 1; s <= e.slots; s++) if (!racks.some((r) => r.slot === s)) return s; return null; };
       const head = h('header', {}, `Shelf ${t}${t === 1 ? ' (top)' : t === e.tiers ? ' (bottom)' : ''}`, h('span', { class: 'right' }),
         racks.length ? h('span', { class: 'muted small' }, `${racks.length}/${e.slots} racks`) : null,
         isAdmin() && (racks.length || bags.length) ? h('button', { class: 'btn icon sm', title: 'Move this shelf', 'aria-label': `Move shelf ${t}`, onclick: () => moveShelf(e, t, reload) }, '⇄') : null,
         isAdmin() && (racks.length || bags.length) ? h('button', { class: 'btn icon sm', title: 'Duplicate this shelf', 'aria-label': `Duplicate shelf ${t}`, onclick: () => duplicateShelf(e, t, reload) }, '⧉') : null,
-        isAdmin() && !bags.length && !racks.length ? h('button', { class: 'btn sm', onclick: () => rackForm({ eq: e, tier: t, slot: firstFree() }) }, '+ Rack') : null,
-        !racks.length && canCreate() ? h('button', { class: 'btn sm', onclick: () => bagForm({ equipment_id: e.id, tier: t, after: reload }) }, '+ Bag') : null);
+        isAdmin() && !racks.length && (!bags.length || e.slots > 1) ? h('button', { class: 'btn sm', onclick: () => rackForm({ eq: e, tier: t, slot: firstFree() }) }, '+ Rack') : null,
+        free > 0 && canCreate() ? h('button', { class: 'btn sm', onclick: () => bagForm({ equipment_id: e.id, tier: t, after: reload }) }, '+ Bag') : null);
       if (racks.length) {
         for (let s = 1; s <= e.slots; s++) {
           const r = racks.find((x) => x.slot === s);
           if (!r) {
             body.append(h('div', { class: 'slot' }, h('div', { class: 'slot-head' }, h('span', { class: 'muted' }, `Place ${s}: empty`), h('span', { class: 'right' }),
-              isAdmin() ? h('button', { class: 'btn sm', onclick: () => rackForm({ eq: e, tier: t, slot: s }) }, '+ Rack') : null)));
+              isAdmin() && !(bags.length && free <= 1) ? h('button', { class: 'btn sm', onclick: () => rackForm({ eq: e, tier: t, slot: s }) }, '+ Rack') : null)));
             continue;
           }
           const slot = h('div', { class: 'slot' }, h('div', { class: 'slot-head' },
@@ -434,9 +463,10 @@ export async function render(main, { query }) {
           }
           body.append(slot);
         }
-      } else {
+      }
+      if (free > 0 || bags.length) {
         body.append(h('div', { class: 'bagzone', dataset: { eq: e.id, tier: t } }, bags.map(bagChip),
-          bags.length ? null : h('span', { class: 'muted small' }, 'Empty shelf — drop a bag here' + (isAdmin() ? ' or add a rack.' : '.'))));
+          bags.length ? null : h('span', { class: 'muted small' }, racks.length ? 'Free space — drop a bag here.' : 'Empty shelf — drop a bag here' + (isAdmin() ? ' or add a rack.' : '.'))));
       }
       side.append(h('section', { class: 'tier' }, head, body));
     }
@@ -444,5 +474,5 @@ export async function render(main, { query }) {
     side.append(bagTray());
   }
 
-  return () => { scene?.dispose(); document.querySelectorAll('.bag-ghost').forEach((g) => g.remove()); };
+  return () => { closeAuto(); scene?.dispose(); document.querySelectorAll('.bag-ghost').forEach((g) => g.remove()); };
 }

@@ -100,7 +100,7 @@ const rackOk = (level, rack, self) => range(rack.drawers).some((n) => drawerOk(l
 function tierOk(level, eq, t, self) {
   const racks = racksOn(eq.id, t), bags = bagsOn(eq.id, t);
   if (level === 'shelf') return !racks.length && !bags.length;
-  if (level === 'slot') return !bags.length && racks.filter((r) => r.id !== self).length < eq.slots;
+  if (level === 'slot') { const n = racks.filter((r) => r.id !== self).length; return n < eq.slots - (bags.length ? 1 : 0); }
   return racks.some((r) => rackOk(level, r, self));
 }
 function chain(level, self) {
@@ -108,7 +108,7 @@ function chain(level, self) {
     { key: 'eq', label: 'Freezer', options: () => D().equipment.map((e) => [e.id, `${e.name}${e.model ? ` · ${e.model}` : ''}`, !range(e.tiers).some((t) => tierOk(level, e, t, self))]) },
     { key: 'tier', label: 'Shelf', options: (v) => { const e = eqOf(v.eq); return range(e.tiers).map((t) => {
       const nr = racksOn(e.id, t).length, nb = bagsOn(e.id, t).length;
-      return [t, `${shelfName(e, t)} · ${nr ? plural(nr, 'rack') : nb ? plural(nb, 'bag') : 'empty'}`, !tierOk(level, e, t, self)];
+      return [t, `${shelfName(e, t)} · ${[nr ? plural(nr, 'rack') : '', nb ? plural(nb, 'bag') : ''].filter(Boolean).join(', ') || 'empty'}`, !tierOk(level, e, t, self)];
     }); } },
   ];
   if (level === 'shelf') return steps;
@@ -296,7 +296,8 @@ export function duplicateShelf(eq, tier, after) {
 
 // ---------- pointer drag and drop for list rows and grid cells (mouse, pen and touch) ----------
 // targets: CSS selector of drop targets; onDrop(targetElement) runs after a real drag ends over one.
-export function makeDraggable(el, { targets, onDrop }) {
+// onHover(targetElement | null) runs whenever the target under the pointer changes, and with null when the drag ends.
+export function makeDraggable(el, { targets, onDrop, onHover }) {
   let start = null, ghost = null, zone = null, dragged = false, scroller = null, speed = 0, raf = 0;
   // while dragging near the top or bottom edge, scroll the list so off-screen targets can be reached
   const scrollParent = () => {
@@ -337,7 +338,7 @@ export function makeDraggable(el, { targets, onDrop }) {
     ghost.style.left = `${e.clientX + 8}px`; ghost.style.top = `${e.clientY + 8}px`;
     edge(e.clientY);
     const z = at(e);
-    if (z !== zone) { zone?.classList.remove('over'); zone = z; zone?.classList.add('over'); }
+    if (z !== zone) { zone?.classList.remove('over'); zone = z; zone?.classList.add('over'); onHover?.(zone); }
   });
   const end = (cancelled, e) => {
     if (!start) return;
@@ -348,7 +349,10 @@ export function makeDraggable(el, { targets, onDrop }) {
     el.classList.remove('dragging');
     zone?.classList.remove('over');
     const z = e && !cancelled ? at(e) : zone; zone = null;
-    if (!cancelled && z) onDrop(z);
+    // The drop target is read before onHover(null), which may remove temporary targets.
+    const ok = !cancelled && z && z.isConnected;
+    onHover?.(null);
+    if (ok) onDrop(z);
   };
   el.addEventListener('pointerup', (e) => end(false, e));
   el.addEventListener('pointercancel', () => end(true));

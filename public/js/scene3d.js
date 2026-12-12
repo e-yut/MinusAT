@@ -84,7 +84,8 @@ export class RoomScene {
       down = { x: e.clientX, y: e.clientY };
       if (!this.locked) return;
       const hit = this.pickHit(e);
-      if (hit?.object.userData.type !== 'box') return;
+      const kind = hit?.object.userData.type;
+      if (kind !== 'box' && kind !== 'bag') return;
       const m = hit.object;
       this.drag = { mesh: m, home: m.position.clone(), plane: new THREE.Plane(new THREE.Vector3(0, 1, 0), -hit.point.y), active: false,
         grab: m.parent.worldToLocal(hit.point.clone()).sub(m.position) };
@@ -92,6 +93,7 @@ export class RoomScene {
     };
     this._cancel = () => {
       if (this.drag) { this.drag.mesh.position.copy(this.drag.home); this.drag.mesh.material.emissive?.setHex(0); this.drag = null; }
+      this.hoverKey = this.autoKey = null;
       down = null;
       el.style.cursor = '';
     };
@@ -99,6 +101,7 @@ export class RoomScene {
     this._up = (e) => {
       const drag = this.drag;
       this.drag = null;
+      this.hoverKey = this.autoKey = null;
       if (drag?.active) {
         down = null;
         el.style.cursor = '';
@@ -110,6 +113,14 @@ export class RoomScene {
         drag.mesh.position.copy(drag.home);
         const t = hit?.object.userData;
         if (!t) return;
+        if (u.type === 'bag') {
+          // Bags go on a side table or on the free space of a shelf (also when dropped on a rack of that shelf).
+          if (t.type === 'table' || t.table) { if (!(u.table && u.eqId === t.eqId)) this.onDrop({ bagId: u.id, tableEqId: t.eqId }); return; }
+          const tier = t.type === 'shelf' || t.type === 'bag' ? t.tier
+            : t.rackId != null ? this.data.racks.find((r) => r.id === t.rackId)?.tier : null;
+          if (tier != null && !(u.tier === tier && !u.table)) this.onDrop({ bagId: u.id, eqId: t.eqId ?? this.focusId, tier });
+          return;
+        }
         if (t.type === 'table' || t.table) { if (!(u.table && u.eqId === t.eqId)) this.onDrop({ boxId: u.id, tableEqId: t.eqId }); return; }
         if (t.type !== 'drawer' && t.type !== 'box') return;
         if (t.type === 'box' && t.id === u.id) return;
@@ -138,12 +149,20 @@ export class RoomScene {
           const l = drag.mesh.parent.worldToLocal(pt).sub(drag.grab);
           drag.mesh.position.set(l.x, drag.home.y + 0.01, l.z);
         }
+        if (drag.mesh.userData.type === 'box') {
+          // A drawer under a held box opens by itself (after a short dwell, see frame()) and closes when the box moves away.
+          drag.mesh.visible = false;
+          const t = this.pickHit(e)?.object.userData;
+          drag.mesh.visible = true;
+          const key = t && !t.table && t.rackId != null && t.drawer != null ? `${t.rackId}:${t.drawer}` : null;
+          if (key !== this.hoverKey) { this.hoverKey = key; this.hoverAt = performance.now(); }
+        }
         return;
       }
       if (e.pointerType !== 'mouse' || !this.tip) return;
       const hit = e.buttons ? null : this.pick(e);
       const text = hit && this.describe(hit);
-      el.style.cursor = hit ? 'pointer' : '';
+      el.style.cursor = hit && hit.type !== 'shelf' ? 'pointer' : '';
       if (!text) { this.tip.classList.add('hidden'); return; }
       const r = container.getBoundingClientRect();
       this.tip.textContent = text;
@@ -450,19 +469,38 @@ export class RoomScene {
         inner.add(dg);
       }
     }
+    // Bags lie in the rack places that are still free; those places are also drop targets for bags.
+    const cellsOf = {};
+    const hidden = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false });
+    for (let t = 1; t <= eq.tiers; t++) {
+      const per = Math.max(1, Math.floor(sw / 0.2));
+      const cells = [];
+      const yb = y0 + ih - t * th;
+      for (let sl = 1; sl <= eq.slots; sl++) {
+        if (racks.some((r) => r.tier === t && r.slot === sl)) continue;
+        const x0 = -iw / 2 + sw * (sl - 1);
+        for (let k = 0; k < per; k++) cells.push({ x: x0 + (sw / per) * (k + 0.5), w: sw / per });
+        const tag = { type: 'shelf', eqId: eq.id, tier: t };
+        const floor = new THREE.Mesh(new THREE.BoxGeometry(sw, 0.004, idp), hidden);
+        floor.position.set(x0 + sw / 2, yb + 0.009, zBack + idp / 2); floor.userData = tag;
+        const back = new THREE.Mesh(new THREE.BoxGeometry(sw, th, 0.004), hidden);
+        back.position.set(x0 + sw / 2, yb + th / 2, zBack + 0.004); back.userData = tag;
+        inner.add(floor, back); f.innerPicks.push(floor, back);
+      }
+      cellsOf[t] = cells.length ? cells : [{ x: 0, w: iw }];
+    }
     const bags = this.data.bags.filter((b) => b.equipment_id === eq.id);
     const perTier = {};
     for (const b of bags) {
       if (b.tier > eq.tiers) continue;
       const i = perTier[b.tier] = (perTier[b.tier] || 0) + 1;
-      const cols = Math.max(3, Math.floor(iw / 0.2));
-      const cw = iw / cols;
-      const cx = (i - 1) % cols, layer = Math.floor((i - 1) / cols);
+      const cells = cellsOf[b.tier], cols = cells.length;
+      const cell = cells[(i - 1) % cols], cw = cell.w, layer = Math.floor((i - 1) / cols);
       const bh = Math.min(0.09, th * 0.3);
-      const geo = new RoundedBoxGeometry(cw - 0.03, bh, Math.min(0.3, idp * 0.6), 3, Math.min(0.03, bh / 2.2));
+      const geo = new RoundedBoxGeometry(Math.max(0.05, Math.min(0.3, cw - 0.03)), bh, Math.min(0.3, idp * 0.6), 3, Math.min(0.03, bh / 2.2));
       const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: b.color || '#f2b134', roughness: 0.5, transparent: true, opacity: 0.92 }));
-      m.position.set(-iw / 2 + cw * (cx + 0.5), y0 + ih - b.tier * th + 0.012 + bh / 2 + layer * (bh + 0.004), zFront - 0.2);
-      m.userData = { type: 'bag', id: b.id, eqId: eq.id };
+      m.position.set(cell.x, y0 + ih - b.tier * th + 0.012 + bh / 2 + layer * (bh + 0.004), zFront - 0.2);
+      m.userData = { type: 'bag', id: b.id, eqId: eq.id, tier: b.tier };
       inner.add(m); f.innerPicks.push(m);
     }
     f.group.add(inner);
@@ -540,6 +578,9 @@ export class RoomScene {
   // Any number of drawers can be pulled out at once; `keys` are "rackId:drawer" strings.
   setOpenDrawers(keys) { this.openKeys = new Set(keys); }
 
+  // One extra drawer can be held open while a box is dragged over it in the side panel ("rackId:drawer", or null).
+  setAutoDrawer(key) { this.panelKey = key || null; }
+
   frame() {
     const dt = Math.min(0.05, this.clock.getDelta());
     if (this.tween) {
@@ -550,6 +591,7 @@ export class RoomScene {
       this.controls.target.lerpVectors(tw.t0, tw.t1, k);
       if (tw.t >= 1) this.tween = null;
     }
+    if (this.drag?.active && (this.hoverKey ?? null) !== (this.autoKey ?? null) && performance.now() - this.hoverAt > (this.hoverKey ? 220 : 350)) this.autoKey = this.hoverKey;
     for (const f of this.freezers.values()) {
       const want = f.eq.id === this.focusId ? 1 : 0;
       if (f.open !== want) {
@@ -559,7 +601,7 @@ export class RoomScene {
       if (f.interior) {
         for (const [key, dg] of f.drawers) {
           const u = dg.userData;
-          u.want = f.eq.id === this.focusId && this.openKeys.has(key) ? 1 : 0;
+          u.want = f.eq.id === this.focusId && (this.openKeys.has(key) || key === this.autoKey || key === this.panelKey) ? 1 : 0;
           if (u.t !== u.want) {
             u.t += Math.sign(u.want - u.t) * Math.min(Math.abs(u.want - u.t), dt / 0.35);
             dg.position.z = u.z0 + u.travel * (1 - (1 - u.t) ** 2);

@@ -247,3 +247,5 @@ tbody tr:last-child td { border-bottom: 0; }
 }
 .stage .hud { pointer-events: none; }
 .stage .hud > * { pointer-events: auto; }
+.chip.auto { outline: 2px solid var(--accent); outline-offset: 1px; }
+.drawer-boxes.auto { border-left: 3px solid var(--accent); padding-left: 6px; }

@@ -1,4 +1,4 @@
-# MinusAT v0.4
+# MinusAT v0.5
 
 ULT freezer sample utility: catalogue, organise and retrieve samples in −80 °C / −20 °C storage, with an explorable 3D freezer room. Designed for ILS1 3rd.
 
@@ -29,7 +29,7 @@ The tutorial can be replayed any time from the user menu.
 - **3D room** – admin draws the floor plan (walls, doors, windows) and places freezers; everyone can explore it, open a freezer, and drill down to rack → drawer → box → vial.
 - **Freezers** – presets for Eppendorf F740, Haier TwinCool, Innova U535, generic 3-tier / 7-tier ULT and −20; dimensions, tiers and rack places are editable.
 - **Racks and boxes** – coloured racks with drawers; 81-place and 100-place cryoboxes, 25-, 50- and 100-place slide boxes, and loose-sample boxes.
-- **Bags** – drag a bag onto any shelf that has no racks.
+- **Bags** – drag a bag onto any shelf with a free rack place, or onto a side table.
 - **Samples** – ID, name, type, full location, owner, research group, date stored, last accessed, expiry, volume, freeze–thaw count, notes, admin-defined custom fields, photos.
 - **Check-out / check-in**, expiry and low-volume **alerts**, **audit log**.
 - **QR labels** – print for freezers, boxes, bags and samples; scan with a phone.
@@ -61,6 +61,13 @@ The tutorial can be replayed any time from the user menu.
 - **200-place slide box removed** - on the first start, any existing 200-place boxes and the samples in them are deleted. A copy of the database from just before is kept as `data\minusat-before-v0.4.db`.
 - **Vial box view** - a cryobox opens almost top-down and fills the view, with row letters down the left and column numbers along the front edge. The angles are `VIAL_TILT` / `VIAL_TURN` at the top of `public/js/box3d.js`.
 - **Edit in place** - select a position and change the sample ID, name, type, date stored and notes directly in the right-hand panel. A field saves when you press Enter or leave it.
+
+### New in v0.5
+
+- **Bags next to racks** - a bag can go on any shelf that still has a free rack place, not only on rack-free shelves. A shelf holding bags keeps one place free for them.
+- **Drag bags anywhere free** - drag a bag (side panel at any time, 3D view with *Lock view* on) onto free shelf space, the loose-bag area or a side table.
+- **Drawers open by themselves** - while dragging a box, hold it over a drawer and the drawer opens so the box can be dropped into a place; it closes again when the box moves away.
+- Fixed *Cannot access 'DROPS' before initialization* when re-opening the freezer room.
 
 ## Backups
 

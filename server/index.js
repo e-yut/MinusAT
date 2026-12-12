@@ -254,6 +254,9 @@ api.put('/equipment/:id', admin, (req, res) => {
   if (o.slots && o.slots < cur.slots && get('SELECT 1 x FROM racks WHERE equipment_id=? AND slot>?', id, o.slots)) {
     fail(409, 'Remove the racks in the outer positions before reducing rack positions.');
   }
+  if (o.slots && o.slots < cur.slots && get(`SELECT 1 x FROM bags b WHERE b.equipment_id=? AND b.tier IS NOT NULL AND (SELECT COUNT(*) FROM racks r WHERE r.equipment_id=b.equipment_id AND r.tier=b.tier) >= ?`, id, o.slots)) {
+    fail(409, 'A shelf with bags would be left without a free place. Move those bags first.');
+  }
   if ('side_table' in o && !o.side_table && (get('SELECT 1 x FROM boxes WHERE table_eq_id=?', id) || get('SELECT 1 x FROM bags WHERE table_eq_id=?', id))) {
     fail(409, 'Move the boxes and bags off the table before removing it.');
   }
@@ -283,7 +286,11 @@ api.delete('/equipment/:id', admin, (req, res) => {
 function checkSlot(eq, tier, slot, exceptId = 0) {
   if (tier < 1 || tier > eq.tiers || slot < 1 || slot > eq.slots) fail(400, 'That shelf position does not exist in this freezer.');
   if (get('SELECT 1 x FROM racks WHERE equipment_id=? AND tier=? AND slot=? AND id<>?', eq.id, tier, slot, exceptId)) fail(409, 'That rack position is already taken.');
-  if (get('SELECT 1 x FROM bags WHERE equipment_id=? AND tier=?', eq.id, tier)) fail(409, 'This shelf holds bags. Move the bags before adding racks.');
+  // Bags share a shelf with racks as long as one rack place stays free for them.
+  if (get('SELECT 1 x FROM bags WHERE equipment_id=? AND tier=?', eq.id, tier)
+    && get('SELECT COUNT(*) n FROM racks WHERE equipment_id=? AND tier=? AND id<>?', eq.id, tier, exceptId).n + 1 >= eq.slots) {
+    fail(409, 'This shelf holds bags and needs one free place for them. Move the bags first.');
+  }
 }
 api.post('/racks', admin, (req, res) => {
   const b = req.body;
@@ -399,7 +406,7 @@ function checkBagPlace(eqId, tier) {
   if (eqId == null) return { equipment_id: null, tier: null, table_eq_id: null };
   const eq = get('SELECT * FROM equipment WHERE id=?', eqId) ?? fail(404, 'Freezer not found.');
   if (tier == null || tier < 1 || tier > eq.tiers) fail(400, 'That shelf does not exist in this freezer.');
-  if (get('SELECT 1 x FROM racks WHERE equipment_id=? AND tier=?', eqId, tier)) fail(409, 'Bags can only go on a shelf without racks.');
+  if (get('SELECT COUNT(*) n FROM racks WHERE equipment_id=? AND tier=?', eqId, tier).n >= eq.slots) fail(409, 'That shelf is full of racks. Bags need a shelf with a free place.');
   return { equipment_id: eqId, tier, table_eq_id: null };
 }
 api.post('/bags', auth, (req, res) => {
@@ -748,7 +755,8 @@ api.post('/racks/:id/duplicate', admin, (req, res) => {
     let found = null;
     for (let k = 0; k < eq.tiers && !found; k++) {
       const t = ((first - 1 + k) % eq.tiers) + 1;
-      if (bagTiers.has(t) || (tier != null && t !== tier)) continue;
+      const onTier = [...taken].filter((k2) => k2.startsWith(`${t}:`)).length;
+      if ((bagTiers.has(t) && onTier + 1 >= eq.slots) || (tier != null && t !== tier)) continue;
       for (let s = 1; s <= eq.slots && !found; s++) if (!taken.has(`${t}:${s}`)) found = { t, s };
     }
     if (!found) fail(409, `"${eq.name}" has no free rack position. Choose another freezer for the copy.`);

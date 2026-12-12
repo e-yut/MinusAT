@@ -1,5 +1,5 @@
 @echo off
-title MinusAT v0.4
+title MinusAT v0.5
 cd /d "%~dp0"
 rem Address the lab opens MinusAT at (also linked from e-yut.github.io).
 if not defined HTTPS_PORT set HTTPS_PORT=323
