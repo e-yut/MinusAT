@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <g>
+    <rect x="4" y="4" width="28" height="28" rx="6" fill="#14204a"/>
+    <rect x="36" y="4" width="28" height="28" rx="6" fill="#1f4fa8"/>
+    <rect x="68" y="4" width="28" height="28" rx="6" fill="#35c3f3"/>
+    <rect x="4" y="36" width="28" height="28" rx="6" fill="#1f4fa8"/>
+    <rect x="36" y="36" width="28" height="28" rx="6" fill="#14204a"/>
+    <rect x="68" y="36" width="28" height="28" rx="6" fill="#2a7de1"/>
+    <rect x="4" y="68" width="28" height="28" rx="6" fill="#2a7de1"/>
+    <rect x="36" y="68" width="28" height="28" rx="6" fill="#1f4fa8"/>
+    <rect x="68" y="68" width="28" height="28" rx="6" fill="#14204a"/>
+  </g>
+  <g stroke="#fff" stroke-width="2.2" stroke-linecap="round" fill="none" transform="translate(82 18)">
+    <path d="M0-10V10M-8.7-5 8.7 5M-8.7 5 8.7-5"/>
+    <path d="M-3-8 0-5 3-8M-3 8 0 5 3 8M-8.4-1.4-4.3-2.5-5.4-6.6M8.4 1.4 4.3 2.5 5.4 6.6M-8.4 1.4-4.3 2.5-5.4 6.6M8.4-1.4 4.3-2.5 5.4-6.6"/>
+  </g>
+</svg>

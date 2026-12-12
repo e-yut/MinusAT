@@ -1,0 +1,78 @@
+# MinusAT v0.4
+
+ULT freezer sample utility: catalogue, organise and retrieve samples in −80 °C / −20 °C storage, with an explorable 3D freezer room. Designed for ILS1 3rd.
+
+## Run
+
+Double-click `start.bat` on the lab PC and keep the window open. It prints the addresses to use:
+
+| Use | Address |
+|---|---|
+| On the lab PC | `http://localhost:8080` |
+| Other computers / phones on the lab network | `http://<lab-pc-ip>:8080` |
+| Phones that need the live camera (QR scanning) | `https://<lab-pc-ip>:8443` – accept the self-signed certificate warning once |
+
+Browsers only allow live camera access over HTTPS. Over plain HTTP, "take photo" and "scan from photo" still work through the phone's camera app.
+
+A portable Node.js is bundled in `runtime\node`, so nothing needs installing. If Windows Firewall asks, allow access on private networks so other devices can connect.
+
+## First run
+
+1. Open the address; create the first admin account.
+2. The admin tutorial runs, then offers an **example freezer room** (Eppendorf F740, Haier TwinCool, Innova U535, a −20 freezer, sample racks/boxes/bags) or an **empty room**.
+3. Other people use "Request an account"; an admin approves them under **Admin → Users**.
+
+The tutorial can be replayed any time from the user menu.
+
+## What it does
+
+- **3D room** – admin draws the floor plan (walls, doors, windows) and places freezers; everyone can explore it, open a freezer, and drill down to rack → drawer → box → vial.
+- **Freezers** – presets for Eppendorf F740, Haier TwinCool, Innova U535, generic 3-tier / 7-tier ULT and −20; dimensions, tiers and rack places are editable.
+- **Racks and boxes** – coloured racks with drawers; 81-place and 100-place cryoboxes, 25-, 50- and 100-place slide boxes, and loose-sample boxes.
+- **Bags** – drag a bag onto any shelf that has no racks.
+- **Samples** – ID, name, type, full location, owner, research group, date stored, last accessed, expiry, volume, freeze–thaw count, notes, admin-defined custom fields, photos.
+- **Check-out / check-in**, expiry and low-volume **alerts**, **audit log**.
+- **QR labels** – print for freezers, boxes, bags and samples; scan with a phone.
+- **CSV / Excel** import and export.
+- **Roles** – admins manage everything; standard users see everything and edit samples of their own research group.
+- Light and dark themes; desktop and mobile layouts.
+
+### New in v0.2
+
+- **Camera** – left-drag / one finger rotates, middle- or right-drag / two fingers pans, wheel / pinch zooms.
+- **Walls** button – walls and doors solid, translucent or hidden (remembered per browser).
+- **Exit freezer** – a freezer stays open until you press *Exit freezer*; clicking elsewhere no longer leaves it.
+- **Lock view / Drag & drop** – locks the camera so boxes can be dragged between drawers (in 3D or in the side panel). On a box page the same toggle lets you drag vials between positions. Each move asks for confirmation; tick *Don't ask again until I exit this freezer* to skip it.
+- **Move** (⇄) – reassign a shelf, rack, drawer, box or sample to a new freezer / shelf / rack / drawer / box.
+- **Duplicate** (⧉) – copy a shelf, rack, drawer, box or sample; copied sample IDs get a number in brackets: `ID (1)`, `ID (2)` …
+
+### New in v0.3
+
+- **Side table** – in a freezer's *Edit* form or the floor plan, put a table on the left or right of a freezer. Boxes and bags can be parked on it (drag & drop in 3D or the side panel, or with *Move*) before going to their new place. Samples keep their box; their location reads *Table next to …*.
+- **Slide boxes** – 25-place, 50-place and 100-place slide boxes (the 100-place box has two banks, 1–50 and 51–100).
+- **Door hinge** – swap the hinge side per freezer (*Edit* form or *Swap hinge* in the floor plan). An opened door turns translucent so it never hides the shelves.
+- **Box view** – a box opens fully in view, seen from above at a slight (80°) tilt.
+- **Drawers** – any number of drawers can be pulled out at once; click a drawer to open it and again to close it.
+- The database upgrades itself on first start; a copy of the old one is kept as `data\minusat-before-v0.3.db`.
+
+### New in v0.4
+
+- **Portrait slide boxes** - slides are numbered down the box: position 1 is top left, then 2, 3 ... below it. The 100-place box has two columns (1-50 on the left, 51-100 on the right); the 25- and 50-place boxes have one.
+- **200-place slide box removed** - on the first start, any existing 200-place boxes and the samples in them are deleted. A copy of the database from just before is kept as `data\minusat-before-v0.4.db`.
+- **Vial box view** - a cryobox opens almost top-down and fills the view, with row letters down the left and column numbers along the front edge. The angles are `VIAL_TILT` / `VIAL_TURN` at the top of `public/js/box3d.js`.
+- **Edit in place** - select a position and change the sample ID, name, type, date stored and notes directly in the right-hand panel. A field saves when you press Enter or leave it.
+
+## Backups
+
+**Admin → Backup** exports a single `.matbak` file (AES-256-GCM, key derived from the passphrase you type). Importing a backup replaces all data, including accounts. There is no way to recover a forgotten passphrase.
+
+## Data and settings
+
+Everything is stored in the `data\` folder (SQLite database, photos, HTTPS certificate). Optional environment variables:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PORT` | `8080` | HTTP port |
+| `HTTPS_PORT` | `8443` | HTTPS port |
+| `MINUSAT_NO_HTTPS` | unset | set to `1` to disable HTTPS |
+| `MINUSAT_DATA` | `data` | data folder |
