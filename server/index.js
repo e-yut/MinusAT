@@ -98,6 +98,8 @@ function resolveGroup(u, requested, fallback = null) {
 }
 
 const app = express();
+// Behind the online tunnel every request arrives from this PC; use the visitor's address it forwards.
+app.set('trust proxy', 'loopback');
 app.disable('x-powered-by');
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');

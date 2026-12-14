@@ -69,6 +69,18 @@ The tutorial can be replayed any time from the user menu.
 - **Drawers open by themselves** - while dragging a box, hold it over a drawer and the drawer opens so the box can be dropped into a place; it closes again when the box moves away.
 - Fixed *Cannot access 'DROPS' before initialization* when re-opening the freezer room.
 
+## Online access (optional)
+
+To reach MinusAT from any phone or computer without installing anything, run it on a PC that stays on and double-click `online\setup-online.bat` once. It:
+
+1. downloads Cloudflare's tunnel program into `runtime\cloudflared`,
+2. asks for a GitHub token that may write only to the `e-yut.github.io` repository (Contents: read and write),
+3. adds a Windows task that starts MinusAT and the tunnel whenever the PC starts.
+
+Share only **https://e-yut.github.io/minusat/**. The tunnel address behind it changes after each restart; the link catches up within a few minutes and people sign in again. `online\remove-online.bat` undoes all of this. The log is `online\state\online.log`.
+
+MinusAT is then reachable from the internet and protected only by its sign-in, and the free tunnel has no uptime guarantee.
+
 ## Backups
 
 **Admin → Backup** exports a single `.matbak` file (AES-256-GCM, key derived from the passphrase you type). Importing a backup replaces all data, including accounts. There is no way to recover a forgotten passphrase.

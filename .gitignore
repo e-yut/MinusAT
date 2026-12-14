@@ -3,3 +3,5 @@ runtime/
 data/
 tools/testdata/
 *.matbak
+demo/
+online/state/
