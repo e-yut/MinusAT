@@ -79,6 +79,8 @@ To reach MinusAT from any phone or computer without installing anything, run it 
 
 Share only **https://e-yut.github.io/minusat/**. The tunnel address behind it changes after each restart; the link catches up within a few minutes and people sign in again. `online\remove-online.bat` undoes all of this. The log is `online\state\online.log`.
 
+**Without administrator rights:** use `online\setup-online-noadmin.bat` instead. MinusAT then runs in a minimised "MinusAT online" window rather than as a start-with-Windows task: closing that window takes it offline, and after a restart someone has to sign in to Windows (it starts by itself at sign-in if you answered yes during setup; otherwise double-click `online\start-online.bat`).
+
 MinusAT is then reachable from the internet and protected only by its sign-in, and the free tunnel has no uptime guarantee.
 
 ## Backups

@@ -1,4 +1,4 @@
-param([switch]$Remove, [string]$User)
+param([switch]$Remove, [switch]$NoAdmin, [string]$User)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -14,9 +14,28 @@ if (-not $User) { $User = [Security.Principal.WindowsIdentity]::GetCurrent().Nam
 
 function Finish([int]$code) { Write-Host ''; Read-Host 'Press Enter to close' | Out-Null; exit $code }
 
+$startBat = Join-Path $PSScriptRoot 'start-online.bat'
+$shortcut = Join-Path ([Environment]::GetFolderPath('Startup')) 'MinusAT online.lnk'
+
+function Stop-Supervisor {
+  foreach ($f in 'online.pid', 'cloudflared.pid') {
+    $pidFile = Join-Path $state $f
+    if (-not (Test-Path $pidFile)) { continue }
+    $id = 0
+    if (-not [int]::TryParse((Get-Content $pidFile -Raw).Trim(), [ref]$id)) { continue }
+    $p = Get-Process -Id $id -ErrorAction SilentlyContinue
+    if (-not $p -or $p.ProcessName -notin 'node', 'cloudflared') { continue }
+    $kids = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$id" -ErrorAction SilentlyContinue)
+    Stop-Process -Id $id -Force -ErrorAction SilentlyContinue
+    foreach ($k in $kids) { if ($k.Name -in 'node.exe', 'cloudflared.exe') { Stop-Process -Id $k.ProcessId -Force -ErrorAction SilentlyContinue } }
+  }
+}
+
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
   [Security.Principal.WindowsBuiltInRole]::Administrator)
-if (-not $admin) {
+$hasTask = [bool](Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)
+$needAdmin = if ($Remove) { $hasTask } else { -not $NoAdmin }
+if ($needAdmin -and -not $admin) {
   Write-Host 'Asking Windows for administrator permission (needed to start MinusAT when the PC boots)...'
   $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"", '-User', "`"$User`"")
   if ($Remove) { $a += '-Remove' }
@@ -34,11 +53,8 @@ try {
       Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
       Write-Host 'Automatic start removed.'
     }
-    $pidFile = Join-Path $state 'cloudflared.pid'
-    if (Test-Path $pidFile) {
-      $p = Get-Process -Id ([int](Get-Content $pidFile)) -ErrorAction SilentlyContinue
-      if ($p -and $p.ProcessName -eq 'cloudflared') { Stop-Process -Id $p.Id -Force }
-    }
+    if (Test-Path $shortcut) { Remove-Item $shortcut -Force; Write-Host 'Start at sign-in removed.' }
+    Stop-Supervisor
     if (Test-Path $tokenFile) {
       & $node (Join-Path $PSScriptRoot 'online.mjs') --offline
       Remove-Item $tokenFile -Force
@@ -90,15 +106,31 @@ try {
     Write-Host '     Token accepted and saved.'
   }
 
+  $mode = 'boot'
+  if ($NoAdmin) {
+    # 3. No administrator rights: run in a visible window, optionally at sign-in
+    $mode = 'window'
+    if ($hasTask) { throw 'The start-with-Windows task from the administrator setup exists. Run remove-online.bat first.' }
+    $auto = (Read-Host '3/3  Start MinusAT online automatically whenever you sign in to Windows? (Y/n)') -notmatch '^[nN]'
+    if ($auto) {
+      $sc = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
+      $sc.TargetPath = $startBat; $sc.WorkingDirectory = $root; $sc.WindowStyle = 7; $sc.Save()
+      Write-Host '     It will start (minimised) each time you sign in.'
+    } elseif (Test-Path $shortcut) { Remove-Item $shortcut -Force }
+    Stop-Supervisor
+    Start-Sleep -Seconds 2
+    Start-Process -FilePath $startBat -WorkingDirectory $root -WindowStyle Minimized
+  } else {
   # 3. Start at boot, without anyone signing in
   Write-Host '3/3  Setting MinusAT to start with Windows...'
+  if (Test-Path $shortcut) { Remove-Item $shortcut -Force }
   Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+  Stop-Supervisor
   $action = New-ScheduledTaskAction -Execute $node -Argument '"online\online.mjs"' -WorkingDirectory $root
   $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
     -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
   $boot = New-ScheduledTaskTrigger -AtStartup
   $boot.Delay = 'PT30S'
-  $mode = 'boot'
   try {
     $principal = New-ScheduledTaskPrincipal -UserId $User -LogonType S4U -RunLevel Limited
     Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $boot -Principal $principal -Settings $settings -Force | Out-Null
@@ -111,6 +143,7 @@ try {
     Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $User) `
       -Principal $principal -Settings $settings -Force | Out-Null
     Start-ScheduledTask -TaskName $TaskName
+  }
   }
 
   Write-Host '     Waiting for MinusAT to come online (up to 3 minutes)...'
@@ -129,6 +162,10 @@ try {
     Write-Host "  Link to share : $($cfg.link)   (ready in a few minutes)"
     Write-Host "  Address today : $($s.url)   (changes after every restart; do not share this one)"
     if ($mode -eq 'logon') { Write-Host '  Note: after a restart someone must sign in to Windows on this PC before MinusAT starts.' }
+    if ($mode -eq 'window') {
+      Write-Host '  MinusAT runs in the minimised "MinusAT online" window. Closing it takes MinusAT offline.'
+      Write-Host '  To start it again: double-click online\start-online.bat (or sign in, if you chose automatic start).'
+    }
     Finish 0
   }
   Write-Host 'MinusAT did not come online. Last lines of online\state\online.log:'

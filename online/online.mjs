@@ -156,9 +156,11 @@ function stop() {
   try { server?.kill(); } catch { /* already gone */ }
   process.exit(0);
 }
-process.on('SIGINT', stop); process.on('SIGTERM', stop); process.on('SIGBREAK', stop);
+// SIGHUP is what Windows sends when the console window is closed.
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) process.on(sig, stop);
 
 killStaleTunnel();
+try { fs.writeFileSync(path.join(STATE, 'online.pid'), String(process.pid)); } catch { /* optional */ }
 log(`MinusAT online starting; public link ${cfg.link}`);
 while (!stopping) {
   try { await tick(); } catch (e) { log(`unexpected error: ${e.message}`); }
