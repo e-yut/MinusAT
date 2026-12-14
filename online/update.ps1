@@ -37,6 +37,11 @@ try {
   Get-ChildItem (Join-Path $src 'online') -File | Copy-Item -Destination $PSScriptRoot -Force
   Get-ChildItem $src -File | Where-Object { $_.Name -notlike '.git*' } | Copy-Item -Destination $root -Force
   Remove-Item $tmp -Recurse -Force
+  # GitHub zips use Unix line endings, which batch files do not always run correctly with.
+  foreach ($bat in @(Get-ChildItem $root -File -Filter '*.bat') + @(Get-ChildItem $PSScriptRoot -File -Filter '*.bat')) {
+    $text = [IO.File]::ReadAllText($bat.FullName) -replace "`r?`n", "`r`n"
+    [IO.File]::WriteAllText($bat.FullName, $text, (New-Object Text.ASCIIEncoding))
+  }
 
   $v = (Get-Content (Join-Path $root 'package.json') -Raw | ConvertFrom-Json).version
   Write-Host "MinusAT is now version $v." -ForegroundColor Green
