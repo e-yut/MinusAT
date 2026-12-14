@@ -13,10 +13,10 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 export async function render(main) {
   let plan = structuredClone(S.data.plan);
-  plan.walls ||= []; plan.doors ||= []; plan.windows ||= [];
+  plan.walls ||= []; plan.doors ||= []; plan.windows ||= []; plan.boards ||= [];
   let eqs = S.data.equipment.map((e) => ({ ...e }));
   let tool = 'select';
-  let sel = null; // {type:'eq'|'wall'|'door'|'window', ref}
+  let sel = null; // {type:'eq'|'wall'|'door'|'window'|'board', ref}
   let drag = null;
   let saving = 0;
 
@@ -71,7 +71,7 @@ export async function render(main) {
     const resize = async () => {
       plan.w = clamp(Number(wIn.value) || plan.w, 200, 5000); plan.d = clamp(Number(dIn.value) || plan.d, 200, 5000);
       wIn.value = plan.w; dIn.value = plan.d;
-      for (const o of [...plan.doors, ...plan.windows]) snapOpening(o);
+      for (const o of [...plan.doors, ...plan.windows, ...plan.boards]) snapOpening(o);
       for (const w of plan.walls) { w.x1 = clamp(w.x1, 0, plan.w); w.x2 = clamp(w.x2, 0, plan.w); w.z1 = clamp(w.z1, 0, plan.d); w.z2 = clamp(w.z2, 0, plan.d); }
       draw(); await savePlan();
       for (const e of eqs) { const b = [e.x, e.z]; clampEq(e); if (b[0] !== e.x || b[1] !== e.z) await saveEq(e); }
@@ -82,6 +82,7 @@ export async function render(main) {
       h('a', { class: 'btn sm', href: '#/room' }, '← 3D room'),
       tbtn('select', '☝ Select / move', 'Select and drag items'), tbtn('wall', '▬ Wall', 'Drag to draw an inner wall'),
       tbtn('door', '🚪 Door', 'Click to place a door'), tbtn('window', '▭ Window', 'Click to place a window'),
+      tbtn('board', '📌 Notice board', 'Click to hang a notice board on a wall'),
       h('span', { class: 'row', style: { gap: '4px' } }, preset, h('button', { class: 'btn sm primary', 'data-tut': 'add-eq', onclick: () => addEq(preset.value) }, '+ Add freezer')),
       h('span', { class: 'row small', style: { gap: '4px' } }, 'Room', wIn, '×', dIn, 'cm'),
       h('span', { class: 'grow' }), status);
@@ -91,11 +92,11 @@ export async function render(main) {
   function drawHint() {
     clear(hint);
     if (!sel) {
-      hint.append({ select: 'Tap an item to select it, drag to move it. Freezer fronts are marked with a blue edge, the door hinge with a dot.', wall: 'Drag on the plan to draw an inner wall.', door: 'Tap the plan to place a door (it snaps to the nearest outer wall).', window: 'Tap the plan to place a window (it snaps to the nearest outer wall).' }[tool]);
+      hint.append({ select: 'Tap an item to select it, drag to move it. Freezer fronts are marked with a blue edge, the door hinge with a dot.', wall: 'Drag on the plan to draw an inner wall.', door: 'Tap the plan to place a door (it snaps to the nearest outer wall).', window: 'Tap the plan to place a window (it snaps to the nearest outer wall).', board: 'Tap the plan near a wall to hang a notice board. Everyone can then leave notes on it in the 3D room.' }[tool]);
       return;
     }
     const r = sel.ref;
-    const label = sel.type === 'eq' ? r.name : sel.type[0].toUpperCase() + sel.type.slice(1);
+    const label = sel.type === 'eq' ? r.name : sel.type === 'board' ? `📌 ${r.title || 'Notice board'}` : sel.type[0].toUpperCase() + sel.type.slice(1);
     hint.append(h('b', { style: { color: 'var(--text)' } }, label));
     if (sel.type !== 'wall') hint.append(h('button', { class: 'btn sm', onclick: rotateSel }, '⟳ Rotate 90°'));
     if (sel.type === 'eq') {
@@ -108,6 +109,16 @@ export async function render(main) {
     if (sel.type === 'door' || sel.type === 'window') {
       const w = h('input', { type: 'number', min: 40, max: 400, step: 5, value: r.w, 'aria-label': 'Width in cm', style: { width: '80px' }, onchange: () => { r.w = clamp(Number(w.value) || r.w, 40, 400); w.value = r.w; draw(); savePlan(); } });
       hint.append(h('span', { class: 'row', style: { gap: '4px' } }, 'Width', w, 'cm'));
+    }
+    if (sel.type === 'board') {
+      const num = (key, label, min, max) => {
+        const i = h('input', { type: 'number', min, max, step: 5, value: r[key], 'aria-label': `${label} in cm`, style: { width: '74px' },
+          onchange: () => { r[key] = clamp(Number(i.value) || r[key], min, max); i.value = r[key]; draw(); savePlan(); } });
+        return h('span', { class: 'row', style: { gap: '4px' } }, label, i, 'cm');
+      };
+      hint.append(num('w', 'Width', 30, 400), num('h', 'Height', 30, 200), num('y', 'Centre above floor', 40, 240),
+        h('button', { class: 'btn sm', onclick: () => renameBoard(r) }, '✎ Rename'),
+        h('button', { class: 'btn sm', title: 'Show the board on the other side of its wall', onclick: () => { r.flip = !r.flip; draw(); savePlan(); } }, '⇄ Flip side'));
     }
     hint.append(h('button', { class: 'btn sm danger', onclick: deleteSel }, '🗑 Delete'));
   }
@@ -149,6 +160,11 @@ export async function render(main) {
       submit: async (v) => { await api('PUT', `/equipment/${e.id}`, { name: v.name }); e.name = v.name; await refresh(); draw(); drawHint(); } });
   }
 
+  function renameBoard(b) {
+    formModal({ title: 'Rename notice board', fields: [{ key: 'title', label: 'Title', value: b.title || '', full: true, attrs: { required: true, maxLength: 40 } }],
+      submit: async (v) => { b.title = v.title; await savePlan(); draw(); drawHint(); } });
+  }
+
   function rotateSel() {
     if (!sel) return;
     const r = sel.ref;
@@ -167,6 +183,11 @@ export async function render(main) {
       }
       await refresh(); eqs = S.data.equipment.map((x) => ({ ...x })); toast('Freezer deleted');
     } else {
+      if (type === 'board') {
+        const n = (S.data.notices || []).filter((x) => x.board_id === ref.id).length;
+        if (n && !await confirmBox(`Delete "${ref.title || 'Notice board'}" and its ${n} note${n === 1 ? '' : 's'}?`, { ok: 'Delete', danger: true })) return;
+        S.data.notices = (S.data.notices || []).filter((x) => x.board_id !== ref.id);
+      }
       const list = plan[`${type}s`]; list.splice(list.indexOf(ref), 1); savePlan();
     }
     sel = null; draw(); drawHint();
@@ -199,6 +220,12 @@ export async function render(main) {
         g._hit = { type, ref: o }; svg.append(g);
       }
     }
+    for (const o of plan.boards) {
+      const g = s('g', { transform: `translate(${o.x} ${o.z}) rotate(${o.rot})`, style: 'cursor:move' },
+        s('rect', { x: -o.w / 2, y: -8, width: o.w, height: 16, rx: 3, fill: '#c9955c', stroke: is('board', o) ? 'var(--accent)' : 'var(--text)', 'stroke-width': is('board', o) ? 6 : 2 }),
+        s('text', { x: 0, y: 26 + fs * 0.4, 'text-anchor': 'middle', 'font-size': fs * 0.8, fill: 'var(--muted)' }, `📌 ${o.title || 'Notice board'}`));
+      g._hit = { type: 'board', ref: o }; svg.append(g);
+    }
     for (const e of eqs) {
       const on = is('eq', e);
       const hx = (e.hinge === 'right' ? 1 : -1) * (e.w / 2 - 6), td = clamp(e.d, 50, 75), ts = e.side_table === 'left' ? -1 : 1;
@@ -226,6 +253,11 @@ export async function render(main) {
       const o = { x: snap(p.x), z: snap(p.z), rot: 0, w: tool === 'door' ? 90 : 120 };
       snapOpening(o); plan[`${tool}s`].push(o);
       sel = { type: tool, ref: o }; tool = 'select'; drawBar(); draw(); savePlan();
+    } else if (tool === 'board') {
+      const id = Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => b.toString(16).padStart(2, '0')).join('');
+      const o = { id, x: snap(p.x), z: snap(p.z), rot: 0, flip: false, w: 120, h: 90, y: 150, title: 'Notice board' };
+      snapOpening(o); plan.boards.push(o);
+      sel = { type: 'board', ref: o }; tool = 'select'; drawBar(); draw(); savePlan();
     } else {
       const hit = hitOf(ev.target);
       sel = hit;

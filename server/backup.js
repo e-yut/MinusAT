@@ -1,6 +1,6 @@
 ﻿import crypto from 'node:crypto';
 import zlib from 'node:zlib';
-import { db, all, run, BACKUP_TABLES, dropRemovedBoxKinds } from './db.js';
+import { db, all, run, BACKUP_TABLES, dropRemovedBoxKinds, fillSampleUsers } from './db.js';
 
 const MAGIC = Buffer.from('MINUSAT1');
 const deriveKey = (pass, salt) => crypto.scryptSync(pass, salt, 32, { N: 32768, r: 8, p: 1, maxmem: 128 * 1024 * 1024 });
@@ -59,5 +59,6 @@ export function importBackup(buf, passphrase) {
     db.exec('PRAGMA foreign_keys = ON');
   }
   dropRemovedBoxKinds();
+  if ((payload.tables.samples || []).some((s) => !('updated_by' in s))) fillSampleUsers();
   return { created: payload.created };
 }

@@ -6,6 +6,7 @@ import { confirmMove, resetMoveBypass, makeDraggable, moveDrawer, duplicateDrawe
 
 const view = { eqId: null, open: new Set(), locked: false };
 const WALLS = ['solid', 'translucent', 'hidden'];
+const BOARDS = ['shown', 'translucent', 'hidden'];
 const DROPS = '.boxdrop, .tablezone';
 const HELP = 'Drag to orbit · middle-click or two-finger drag to pan · scroll or pinch to zoom';
 
@@ -67,6 +68,7 @@ export async function render(main, { query }) {
   const help = h('div', { class: 'help' }, HELP);
   const stage = h('div', { class: 'stage', 'data-tut': 'stage' }, hud, tip, help);
   let walls = WALLS.includes(localStorage.getItem('mat-walls')) ? localStorage.getItem('mat-walls') : 'solid';
+  let boards = BOARDS.includes(localStorage.getItem('mat-notices')) ? localStorage.getItem('mat-notices') : 'shown';
   const side = h('aside', { class: 'side', 'data-tut': 'side' });
   main.append(h('div', { class: 'room' }, stage, side));
 
@@ -76,6 +78,7 @@ export async function render(main, { query }) {
     scene = new RoomScene(stage, { tip, onPick, onDrop: (d) => (d.bagId != null ? dropBag(d.bagId, d) : d.tableEqId != null ? dropOnTable(d.boxId, d.tableEqId) : dropBox(d.boxId, d.rackId, d.drawer, d.pos)) });
     stage.__scene = scene;
     scene.wallMode = walls;
+    scene.boardMode = boards;
     scene.setData(S.data);
     scene.controls.addEventListener('start', () => { scene.tween = null; });
   } catch (e) {
@@ -99,6 +102,50 @@ export async function render(main, { query }) {
     else if (hit.type === 'table') side.querySelector('.tablezone')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     else if (hit.type === 'box') go(`#/box/${hit.id}`);
     else if (hit.type === 'bag') go(`#/bag/${hit.id}`);
+    else if (hit.type === 'board') openBoard(hit.id);
+  }
+  function setBoards(mode) {
+    boards = mode;
+    localStorage.setItem('mat-notices', mode);
+    scene?.setBoardMode(mode);
+    draw();
+  }
+  function openBoard(id) {
+    const board = (S.data.plan.boards || []).find((b) => b.id === id);
+    if (!board) return;
+    const list = h('div', { class: 'notes' });
+    const text = h('textarea', { rows: 3, maxLength: 500, placeholder: 'Write a note for everyone using MinusAT…', 'aria-label': 'New note' });
+    const error = h('div', { class: 'error', role: 'alert' });
+    const stamp = (n) => `${n.username || 'unknown'} · ${String(n.created_at || '').slice(0, 16).replace('T', ' ')}`;
+    const fill = () => {
+      const notes = (S.data.notices || []).filter((n) => n.board_id === id).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)) || b.id - a.id);
+      clear(list);
+      if (!notes.length) list.append(h('p', { class: 'muted' }, 'No notes yet. Be the first to leave one.'));
+      for (const n of notes) {
+        list.append(h('div', { class: 'note' },
+          h('div', { class: 'note-text' }, n.text),
+          h('div', { class: 'row', style: { gap: '6px' } }, h('span', { class: 'muted small grow' }, stamp(n)),
+            isAdmin() || n.user_id === S.user.id ? h('button', { class: 'btn sm danger', 'aria-label': 'Delete note', onclick: async () => {
+              if (!await confirmBox('Delete this note?', { ok: 'Delete', danger: true })) return;
+              try { await api('DELETE', `/notices/${n.id}`); await reload(); fill(); } catch (e) { oops(e); }
+            } }, '🗑') : null)));
+      }
+    };
+    const post = async (e) => {
+      e.preventDefault(); error.textContent = '';
+      const t = text.value.trim();
+      if (!t) { error.textContent = 'Write something first.'; return; }
+      try { await api('POST', '/notices', { board_id: id, text: t }); text.value = ''; await reload(); fill(); toast('Note pinned'); } catch (err) { error.textContent = err.message; }
+    };
+    fill();
+    const m = modal({ title: `📌 ${board.title || 'Notice board'}`, wide: true,
+      body: h('div', {},
+        h('form', { onsubmit: post }, text, error,
+          h('div', { class: 'row', style: { gap: '8px', margin: '6px 0 12px' } },
+            h('span', { class: 'muted small grow' }, `Your name (${S.user.username}) and the date are added automatically.`),
+            h('button', { class: 'btn primary', type: 'submit' }, '📌 Pin note'))),
+        list),
+      buttons: [h('button', { class: 'btn', onclick: () => m.close() }, 'Close')] });
   }
   function select(id) {
     view.eqId = id;
@@ -246,6 +293,8 @@ export async function render(main, { query }) {
     }
     hud.append(h('button', { class: 'btn sm', 'data-act': 'walls', title: 'Show walls and doors solid, translucent or hidden',
       onclick: () => setWalls(WALLS[(WALLS.indexOf(walls) + 1) % WALLS.length]) }, `▧ Walls: ${walls}`));
+    if ((S.data.plan.boards || []).length) hud.append(h('button', { class: 'btn sm', 'data-act': 'notices', title: 'Show the notice boards, make them translucent or hide them',
+      onclick: () => setBoards(BOARDS[(BOARDS.indexOf(boards) + 1) % BOARDS.length]) }, `📌 Notices: ${boards}`));
     if (isAdmin()) hud.append(h('a', { class: 'btn sm', href: '#/plan', 'data-tut': 'plan-btn' }, '✎ Floor plan'));
     help.textContent = view.eqId == null ? `${HELP} · click a freezer to open it`
       : view.locked ? 'View locked · drag a box onto a drawer (it opens by itself), a place or the side table · drag a bag onto free shelf space or the table · unlock to move the camera'

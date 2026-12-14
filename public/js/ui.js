@@ -1,4 +1,4 @@
-import { COLORS } from './shared.js';
+import { COLORS, GROUP_PATTERNS } from './shared.js';
 
 export function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
@@ -98,6 +98,27 @@ export function confirmCheck(message, { ok = 'OK', title = 'Please confirm', che
   });
 }
 
+// CSS background for a research-group logo: a colour plus one of GROUP_PATTERNS.
+export function logoBackground(color, pattern) {
+  const c = /^#[0-9a-f]{6}$/i.test(color || '') ? color : '#8a94ad';
+  const n = parseInt(c.slice(1), 16);
+  const light = (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) > 150;
+  const o = light ? 'rgba(0,0,0,.55)' : 'rgba(255,255,255,.8)';
+  switch (GROUP_PATTERNS.includes(pattern) ? pattern : 'solid') {
+    case 'stripes': return `repeating-linear-gradient(0deg, ${c} 0 20%, ${o} 20% 40%), ${c}`;
+    case 'diagonal': return `repeating-linear-gradient(45deg, ${c} 0 18%, ${o} 18% 36%), ${c}`;
+    case 'dots': return `radial-gradient(circle, ${o} 0 24%, transparent 28%) 0 0 / 50% 50%, ${c}`;
+    case 'checks': return `conic-gradient(${o} 25%, transparent 0 50%, ${o} 0 75%, transparent 0) 0 0 / 50% 50%, ${c}`;
+    case 'split': return `linear-gradient(135deg, transparent 50%, ${o} 50%), ${c}`;
+    case 'cross': return `linear-gradient(${o}, ${o}) center / 26% 100% no-repeat, linear-gradient(${o}, ${o}) center / 100% 26% no-repeat, ${c}`;
+    case 'ring': return `radial-gradient(circle, transparent 0 30%, ${o} 34% 56%, transparent 60%), ${c}`;
+    default: return c;
+  }
+}
+export function groupLogo(g, cls = '') {
+  return h('i', { class: `glogo${g?.emoji ? ' emo' : ''}${cls ? ` ${cls}` : ''}`, 'aria-hidden': 'true', style: { background: logoBackground(g?.color, g?.pattern) } }, g?.emoji || null);
+}
+
 export function colorPicker(value, onChange) {
   let cur = value || COLORS[0];
   const wrap = h('div', { class: 'swatches' });
@@ -116,7 +137,8 @@ export function colorPicker(value, onChange) {
   return wrap;
 }
 
-// fields: [{key,label,type:'text'|'number'|'date'|'password'|'textarea'|'select'|'color'|'checkbox', options:[[value,label]], value, full, hint, attrs}]
+// type 'custom' takes a ready-made element in f.input that has a getValue() method.
+// fields: [{key,label,type:'text'|'number'|'date'|'password'|'textarea'|'select'|'color'|'checkbox'|'custom', options:[[value,label]], value, full, hint, attrs}]
 export function buildForm(fields) {
   const inputs = {};
   const grid = h('div', { class: 'fields' });
@@ -127,11 +149,12 @@ export function buildForm(fields) {
     if (f.type === 'select') {
       input = h('select', f.attrs, f.options.map(([val, label]) => h('option', { value: val ?? '', selected: String(val ?? '') === String(v) }, label)));
     } else if (f.type === 'textarea') input = h('textarea', { ...f.attrs, value: v });
-    else if (f.type === 'color') input = colorPicker(v);
+    else if (f.type === 'color') input = colorPicker(v, f.onChange);
+    else if (f.type === 'custom') input = f.input;
     else if (f.type === 'checkbox') input = h('input', { type: 'checkbox', checked: !!f.value });
     else input = h('input', { type: f.type || 'text', value: v, ...f.attrs });
     inputs[f.key] = input;
-    grid.append(h('label', { class: `field${f.full || f.type === 'textarea' || f.type === 'color' ? ' full' : ''}` },
+    grid.append(h(f.type === 'custom' ? 'div' : 'label', { class: `field${f.full || f.type === 'textarea' || f.type === 'color' ? ' full' : ''}` },
       h('span', {}, f.label), input, f.hint ? h('div', { class: 'hint' }, f.hint) : null));
   }
   grid.values = () => {
@@ -139,7 +162,7 @@ export function buildForm(fields) {
     for (const f of fields) {
       if (!f) continue;
       const i = inputs[f.key];
-      if (f.type === 'color') out[f.key] = i.getValue();
+      if (f.type === 'color' || f.type === 'custom') out[f.key] = i.getValue();
       else if (f.type === 'checkbox') out[f.key] = i.checked;
       else if (f.type === 'number') out[f.key] = i.value === '' ? null : Number(i.value);
       else out[f.key] = i.value === '' ? null : i.value;

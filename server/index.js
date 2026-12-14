@@ -200,6 +200,7 @@ api.get('/all', auth, (req, res) => {
     bags: all('SELECT b.*, (SELECT COUNT(*) FROM samples s WHERE s.bag_id=b.id) n FROM bags b ORDER BY name'),
     fields: all('SELECT * FROM custom_fields ORDER BY id'),
     users: all("SELECT id, username, name, group_id FROM users WHERE status='active' ORDER BY username"),
+    notices: all(NOTICES),
     presets: PRESETS,
   });
 });
@@ -211,11 +212,23 @@ function cleanPlan(p) {
     walls: seg(p.walls).map((s) => ({ x1: num(s.x1) || 0, z1: num(s.z1) || 0, x2: num(s.x2) || 0, z2: num(s.z2) || 0 })),
     doors: seg(p.doors).map((s) => ({ x: num(s.x) || 0, z: num(s.z) || 0, rot: num(s.rot) ? 90 : 0, w: num(s.w) || 90 })),
     windows: seg(p.windows).map((s) => ({ x: num(s.x) || 0, z: num(s.z) || 0, rot: num(s.rot) ? 90 : 0, w: num(s.w) || 120 })),
+    boards: seg(p.boards).slice(0, 20).map((s) => ({
+      id: /^[a-z0-9]{1,16}$/.test(String(s.id)) ? String(s.id) : crypto.randomBytes(5).toString('hex'),
+      x: num(s.x) || 0, z: num(s.z) || 0, rot: num(s.rot) ? 90 : 0, flip: !!s.flip,
+      w: clamp(num(s.w) || 120, 30, 400), h: clamp(num(s.h) || 90, 30, 200), y: clamp(num(s.y) || 150, 40, 240),
+      title: str(s.title, 40) })),
   };
 }
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 api.put('/floorplan', admin, (req, res) => {
   const plan = cleanPlan(req.body);
-  setSetting('floorplan', plan);
+  if (new Set(plan.boards.map((b) => b.id)).size !== plan.boards.length) fail(400, 'Two notice boards share an ID.');
+  tx(() => {
+    setSetting('floorplan', plan);
+    // Notes go with their board.
+    const keep = plan.boards.map((b) => b.id);
+    run(`DELETE FROM notices WHERE board_id NOT IN (${keep.map(() => '?').join(',') || "''"})`, ...keep);
+  });
   audit(req.user, 'update', 'floorplan', null, `Room ${plan.w} × ${plan.d} cm`);
   res.json(plan);
 });
@@ -389,7 +402,7 @@ api.put('/boxes/:id', auth, (req, res) => {
     moving = true;
   }
   update('boxes', id, o);
-  if (moving) run('UPDATE samples SET last_accessed=? WHERE box_id=?', today(), id);
+  if (moving) run('UPDATE samples SET last_accessed=?, accessed_by=? WHERE box_id=?', today(), req.user.id, id);
   audit(req.user, moving ? 'move' : 'update', 'box', id, o.table_eq_id ? `${o.name || cur.name} → table` : o.name || cur.name);
   res.json({ ok: true });
 });
@@ -432,7 +445,7 @@ api.put('/bags/:id', auth, (req, res) => {
   if (int(b.table_eq_id) != null) Object.assign(o, { equipment_id: null, tier: null, table_eq_id: checkTable(int(b.table_eq_id)).id });
   else if (moving) Object.assign(o, checkBagPlace(int(b.equipment_id), int(b.tier)));
   update('bags', id, o);
-  if (moving) run('UPDATE samples SET last_accessed=? WHERE bag_id=?', today(), id);
+  if (moving) run('UPDATE samples SET last_accessed=?, accessed_by=? WHERE bag_id=?', today(), req.user.id, id);
   audit(req.user, moving ? 'move' : 'update', 'bag', id, o.name || cur.name);
   res.json({ ok: true });
 });
@@ -452,12 +465,14 @@ const SAMPLE_SELECT = `SELECT s.*, b.name box_name, b.kind box_kind, b.drawer, b
   r.id rack_id, r.name rack_name, COALESCE(r.tier, bg.tier) tier, r.slot,
   COALESCE(e.id, e2.id, e3.id) eq_id, COALESCE(e.name, e2.name, e3.name) eq_name, bg.name bag_name,
   CASE WHEN e3.id IS NOT NULL THEN 1 ELSE 0 END on_table,
-  g.code group_code, g.color group_color, u.username owner, uo.username out_by_name
+  g.code group_code, g.color group_color, g.pattern group_pattern, g.emoji group_emoji,
+  u.username owner, uo.username out_by_name, ua.username accessed_by_name, um.username updated_by_name
   FROM samples s
   LEFT JOIN boxes b ON b.id=s.box_id LEFT JOIN racks r ON r.id=b.rack_id LEFT JOIN equipment e ON e.id=r.equipment_id
   LEFT JOIN bags bg ON bg.id=s.bag_id LEFT JOIN equipment e2 ON e2.id=bg.equipment_id
   LEFT JOIN equipment e3 ON e3.id=COALESCE(b.table_eq_id, bg.table_eq_id)
-  LEFT JOIN groups g ON g.id=s.group_id LEFT JOIN users u ON u.id=s.owner_id LEFT JOIN users uo ON uo.id=s.out_by`;
+  LEFT JOIN groups g ON g.id=s.group_id LEFT JOIN users u ON u.id=s.owner_id LEFT JOIN users uo ON uo.id=s.out_by
+  LEFT JOIN users ua ON ua.id=s.accessed_by LEFT JOIN users um ON um.id=s.updated_by`;
 const decorate = (s) => ({ ...s, custom: s.custom ? JSON.parse(s.custom) : {}, pos_label: s.box_id ? posLabel(s.box_kind, s.pos) : '' });
 
 function sampleQuery(q) {
@@ -549,7 +564,7 @@ function createSample(user, b) {
   let owner_id = user.id;
   if (isAdmin(user) && int(b.owner_id) != null && get('SELECT 1 x FROM users WHERE id=?', int(b.owner_id))) owner_id = int(b.owner_id);
   const o = { ...sampleFields(b, null), ...placeSample(user, b, null), group_id, owner_id, last_accessed: today(),
-    created_at: now(), updated_at: now() };
+    accessed_by: user.id, created_at: now(), updated_at: now(), updated_by: user.id };
   return insert('samples', o);
 }
 api.post('/samples', auth, (req, res) => {
@@ -563,10 +578,11 @@ api.put('/samples/:id', auth, (req, res) => {
   needEdit(req.user, cur.group_id);
   const o = sampleFields(b, cur);
   const moving = 'box_id' in b || 'bag_id' in b || 'pos' in b;
-  if (moving) Object.assign(o, placeSample(req.user, b, cur), { last_accessed: today() });
+  if (moving) Object.assign(o, placeSample(req.user, b, cur), { last_accessed: today(), accessed_by: req.user.id });
   if ('group_id' in b) o.group_id = resolveGroup(req.user, b.group_id);
   if (isAdmin(req.user) && int(b.owner_id) != null && get('SELECT 1 x FROM users WHERE id=?', int(b.owner_id))) o.owner_id = int(b.owner_id);
   o.updated_at = now();
+  o.updated_by = req.user.id;
   update('samples', id, o);
   audit(req.user, moving ? 'move' : 'update', 'sample', id, o.sample_id || cur.sample_id);
   res.json({ ok: true });
@@ -584,7 +600,8 @@ api.post('/samples/:id/checkout', auth, (req, res) => {
   const cur = get('SELECT * FROM samples WHERE id=?', id) ?? fail(404, 'Sample not found.');
   needEdit(req.user, cur.group_id);
   if (cur.status === 'out') fail(409, 'This sample is already checked out.');
-  update('samples', id, { status: 'out', out_by: req.user.id, out_at: now(), last_accessed: today(), updated_at: now() });
+  update('samples', id, { status: 'out', out_by: req.user.id, out_at: now(), last_accessed: today(), accessed_by: req.user.id,
+    updated_at: now(), updated_by: req.user.id });
   audit(req.user, 'checkout', 'sample', id, cur.sample_id);
   res.json({ ok: true });
 });
@@ -593,7 +610,8 @@ api.post('/samples/:id/checkin', auth, (req, res) => {
   const cur = get('SELECT * FROM samples WHERE id=?', id) ?? fail(404, 'Sample not found.');
   needEdit(req.user, cur.group_id);
   if (cur.status !== 'out') fail(409, 'This sample is not checked out.');
-  const o = { status: 'stored', out_by: null, out_at: null, last_accessed: today(), updated_at: now() };
+  const o = { status: 'stored', out_by: null, out_at: null, last_accessed: today(), accessed_by: req.user.id,
+    updated_at: now(), updated_by: req.user.id };
   if (req.body.thawed !== false) o.freeze_thaw = cur.freeze_thaw + 1;
   if (num(req.body.volume) != null) o.volume = Math.max(0, num(req.body.volume));
   update('samples', id, o);
@@ -623,11 +641,11 @@ function copyRow(table, row, over) {
   const { id, ...rest } = row;
   return insert(table, { ...rest, ...over });
 }
-const dupCtx = (withSamples) => ({ withSamples, sid: dupNamer('samples', 'sample_id'), n: { samples: 0, boxes: 0, racks: 0, bags: 0 } });
+const dupCtx = (user, withSamples) => ({ user, withSamples, sid: dupNamer('samples', 'sample_id'), n: { samples: 0, boxes: 0, racks: 0, bags: 0 } });
 function copySample(ctx, s, over) {
   ctx.n.samples++;
   return copyRow('samples', s, { sample_id: ctx.sid(s.sample_id), status: 'stored', out_by: null, out_at: null,
-    last_accessed: today(), created_at: now(), updated_at: now(), ...over });
+    last_accessed: today(), accessed_by: ctx.user.id, created_at: now(), updated_at: now(), updated_by: ctx.user.id, ...over });
 }
 function copyBox(ctx, box, over) {
   const id = copyRow('boxes', box, { created_at: now(), ...over });
@@ -668,7 +686,7 @@ api.post('/samples/:id/duplicate', auth, (req, res) => {
       if (free.length < count) fail(409, `This box has only ${free.length} free position(s) — not enough for ${count} cop${count === 1 ? 'y' : 'ies'}.`);
     }
   }
-  const ctx = dupCtx(true), ids = [];
+  const ctx = dupCtx(req.user, true), ids = [];
   tx(() => { for (let i = 0; i < count; i++) ids.push(copySample(ctx, cur, free ? { pos: free[i] } : {})); });
   audit(req.user, 'duplicate', 'sample', id, `${cur.sample_id} ×${count}`);
   res.json({ ok: true, ids, counts: ctx.n });
@@ -700,7 +718,7 @@ api.post('/boxes/:id/duplicate', auth, (req, res) => {
     const f = freeBoxPlace(rack, cur.drawer) ?? fail(409, 'This rack has no free box place left. Choose another rack for the copy.');
     place = { rack_id: rack.id, ...f };
   }
-  const ctx = dupCtx(withSamples(b));
+  const ctx = dupCtx(req.user, withSamples(b));
   let newId;
   tx(() => { newId = copyBox(ctx, cur, { ...place, name: dupNamer('boxes', 'name')(cur.name) }); });
   audit(req.user, 'duplicate', 'box', id, `${cur.name} → box #${newId} (${ctx.n.samples} samples)`);
@@ -730,7 +748,7 @@ function drawerJob(req) {
 }
 api.post('/racks/:id/drawers/:n/duplicate', auth, (req, res) => {
   const { rack, n, boxes, to, d } = drawerJob(req);
-  const ctx = dupCtx(withSamples(req.body));
+  const ctx = dupCtx(req.user, withSamples(req.body));
   tx(() => { for (const box of boxes) copyBox(ctx, box, { rack_id: to.id, drawer: d }); });
   audit(req.user, 'duplicate', 'drawer', rack.id, `${rack.name} D${n} → ${to.name} D${d} (${ctx.n.boxes} boxes, ${ctx.n.samples} samples)`);
   res.json({ ok: true, counts: ctx.n, target: { rack_id: to.id, drawer: d } });
@@ -739,7 +757,7 @@ api.post('/racks/:id/drawers/:n/move', auth, (req, res) => {
   const { rack, n, boxes, to, d } = drawerJob(req);
   tx(() => {
     run('UPDATE boxes SET rack_id=?, drawer=? WHERE rack_id=? AND drawer=?', to.id, d, rack.id, n);
-    for (const box of boxes) run('UPDATE samples SET last_accessed=? WHERE box_id=?', today(), box.id);
+    for (const box of boxes) run('UPDATE samples SET last_accessed=?, accessed_by=? WHERE box_id=?', today(), req.user.id, box.id);
   });
   audit(req.user, 'move', 'drawer', rack.id, `${rack.name} D${n} → ${to.name} D${d} (${boxes.length} boxes)`);
   res.json({ ok: true, counts: { boxes: boxes.length }, target: { rack_id: to.id, drawer: d } });
@@ -765,7 +783,7 @@ api.post('/racks/:id/duplicate', admin, (req, res) => {
     tier = found.t; slot = found.s;
   }
   checkSlot(eq, tier, slot);
-  const ctx = dupCtx(withSamples(b));
+  const ctx = dupCtx(req.user, withSamples(b));
   let newId;
   tx(() => { newId = copyRack(ctx, cur, { equipment_id: eq.id, tier, slot, name: dupNamer('racks', 'name')(cur.name) }); });
   audit(req.user, 'duplicate', 'rack', id, `${cur.name} → ${eq.name} shelf ${tier}/${slot} (${ctx.n.boxes} boxes, ${ctx.n.samples} samples)`);
@@ -795,7 +813,7 @@ function shelfJob(req) {
 }
 api.post('/equipment/:id/shelves/:tier/duplicate', admin, (req, res) => {
   const { eq, tier, racks, bags, to, t } = shelfJob(req);
-  const ctx = dupCtx(withSamples(req.body));
+  const ctx = dupCtx(req.user, withSamples(req.body));
   tx(() => {
     for (const r of racks) copyRack(ctx, r, { equipment_id: to.id, tier: t });
     for (const g of bags) copyBag(ctx, g, { equipment_id: to.id, tier: t });
@@ -806,8 +824,8 @@ api.post('/equipment/:id/shelves/:tier/duplicate', admin, (req, res) => {
 api.post('/equipment/:id/shelves/:tier/move', admin, (req, res) => {
   const { eq, tier, racks, bags, to, t } = shelfJob(req);
   tx(() => {
-    run(`UPDATE samples SET last_accessed=? WHERE bag_id IN (SELECT id FROM bags WHERE equipment_id=? AND tier=?)
-      OR box_id IN (SELECT b.id FROM boxes b JOIN racks r ON r.id=b.rack_id WHERE r.equipment_id=? AND r.tier=?)`, today(), eq.id, tier, eq.id, tier);
+    run(`UPDATE samples SET last_accessed=?, accessed_by=? WHERE bag_id IN (SELECT id FROM bags WHERE equipment_id=? AND tier=?)
+      OR box_id IN (SELECT b.id FROM boxes b JOIN racks r ON r.id=b.rack_id WHERE r.equipment_id=? AND r.tier=?)`, today(), req.user.id, eq.id, tier, eq.id, tier);
     run('UPDATE racks SET equipment_id=?, tier=? WHERE equipment_id=? AND tier=?', to.id, t, eq.id, tier);
     run('UPDATE bags SET equipment_id=?, tier=? WHERE equipment_id=? AND tier=?', to.id, t, eq.id, tier);
   });
@@ -874,7 +892,8 @@ const COLS = [
   ['Freezer', (s) => s.eq_name], ['Tier', (s) => s.tier], ['Rack', (s) => s.rack_name ?? (s.on_table ? 'Table' : null)], ['Drawer', (s) => s.drawer],
   ['Box', (s) => s.box_name], ['Position', (s) => s.pos_label], ['Vial number', (s) => (s.box_id && s.pos != null ? s.pos + 1 : null)],
   ['Bag', (s) => s.bag_name], ['Group', (s) => s.group_code], ['User ID', (s) => s.owner],
-  ['Date stored', (s) => s.date_stored], ['Last accessed', (s) => s.last_accessed], ['Expiry', (s) => s.expiry],
+  ['Date stored', (s) => s.date_stored], ['Last accessed', (s) => s.last_accessed], ['Last accessed by', (s) => s.accessed_by_name],
+  ['Last modified', (s) => s.updated_at?.slice(0, 16).replace('T', ' ')], ['Last modified by', (s) => s.updated_by_name], ['Expiry', (s) => s.expiry],
   ['Volume', (s) => s.volume], ['Unit', (s) => s.unit], ['Low threshold', (s) => s.low_threshold],
   ['Freeze-thaw', (s) => s.freeze_thaw], ['Status', (s) => s.status], ['Notes', (s) => s.notes],
 ];
@@ -1024,10 +1043,13 @@ api.delete('/users/:id', admin, (req, res) => {
   res.json({ ok: true });
 });
 
+const PATTERNS = ['solid', 'stripes', 'diagonal', 'dots', 'checks', 'split', 'cross', 'ring'];
+const pattern = (v) => (PATTERNS.includes(v) ? v : 'solid');
 api.post('/groups', admin, (req, res) => {
   const code = reqStr(req.body.code, 'Group ID', 20);
   if (get('SELECT 1 x FROM groups WHERE lower(code)=lower(?)', code)) fail(409, 'That group ID already exists.');
-  const id = insert('groups', { code, name: str(req.body.name), color: color(req.body.color) });
+  const id = insert('groups', { code, name: str(req.body.name), color: color(req.body.color), pattern: pattern(req.body.pattern),
+    emoji: str(req.body.emoji, 16) });
   audit(req.user, 'create', 'group', id, code);
   res.json({ id });
 });
@@ -1041,6 +1063,8 @@ api.put('/groups/:id', admin, (req, res) => {
   }
   if ('name' in req.body) o.name = str(req.body.name);
   if ('color' in req.body) o.color = color(req.body.color);
+  if ('pattern' in req.body) o.pattern = pattern(req.body.pattern);
+  if ('emoji' in req.body) o.emoji = str(req.body.emoji, 16);
   update('groups', id, o);
   audit(req.user, 'update', 'group', id, o.code);
   res.json({ ok: true });
@@ -1050,6 +1074,28 @@ api.delete('/groups/:id', admin, (req, res) => {
   const cur = get('SELECT * FROM groups WHERE id=?', id) ?? fail(404, 'Group not found.');
   run('DELETE FROM groups WHERE id=?', id);
   audit(req.user, 'delete', 'group', id, cur.code);
+  res.json({ ok: true });
+});
+
+// ---------- notice boards ----------
+const NOTICES = 'SELECT id, board_id, text, user_id, username, created_at FROM notices ORDER BY id DESC';
+api.get('/notices', auth, (req, res) => res.json(all(NOTICES)));
+api.post('/notices', auth, (req, res) => {
+  const board_id = String(req.body.board_id ?? '');
+  if (!(getSetting('floorplan', {}).boards || []).some((b) => b.id === board_id)) fail(404, 'That notice board no longer exists.');
+  const text = reqStr(req.body.text, 'Note', 500);
+  if (get('SELECT COUNT(*) n FROM notices WHERE board_id=?', board_id).n >= 200) fail(409, 'This board is full. Remove old notes first.');
+  // Date and author always come from the server, never from the request.
+  const id = insert('notices', { board_id, text, user_id: req.user.id, username: req.user.username, created_at: now() });
+  audit(req.user, 'create', 'notice', id, text.slice(0, 80));
+  res.json({ id });
+});
+api.delete('/notices/:id', auth, (req, res) => {
+  const id = idOf(req);
+  const cur = get('SELECT * FROM notices WHERE id=?', id) ?? fail(404, 'Note not found.');
+  if (!isAdmin(req.user) && cur.user_id !== req.user.id) fail(403, 'Only the author or an admin can remove a note.');
+  run('DELETE FROM notices WHERE id=?', id);
+  audit(req.user, 'delete', 'notice', id, cur.text.slice(0, 80));
   res.json({ ok: true });
 });
 

@@ -1,5 +1,5 @@
 import { APP_NAME, APP_VERSION } from './shared.js';
-import { h, clear, api, toast, oops, formModal } from './ui.js';
+import { h, clear, api, toast, oops, formModal, groupLogo } from './ui.js';
 
 export const S = { user: null, data: null, alerts: 0, needsSetup: false };
 export const isAdmin = () => S.user?.role === 'admin';
@@ -8,7 +8,7 @@ export const canCreate = () => isAdmin() || S.user?.group_id != null;
 export const byId = (list, id) => S.data[list].find((x) => x.id === id);
 export const group = (id) => S.data.groups.find((g) => g.id === id);
 export const groupOptions = (allowNone = true) => [...(allowNone ? [['', '— none —']] : []), ...S.data.groups.map((g) => [g.id, `${g.code}${g.name ? ` · ${g.name}` : ''}`])];
-export const groupPill = (id) => { const g = group(id); return g ? h('span', { class: 'pill' }, h('i', { class: 'dot', style: { background: g.color } }), g.code) : null; };
+export const groupPill = (id) => { const g = group(id); return g ? h('span', { class: 'pill', title: g.name || g.code }, groupLogo(g), g.code) : null; };
 
 export function boxPath(box) {
   if (box.rack_id == null) {

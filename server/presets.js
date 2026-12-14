@@ -35,6 +35,7 @@ function addEquipment(key, name, x, z, rot = 0) {
 export function seedTemplate(kind, user) {
   tx(() => {
     wipeStorage();
+    run('DELETE FROM notices');
     if (kind !== 'example') { setSetting('floorplan', DEFAULT_PLAN); return; }
 
     setSetting('floorplan', {
@@ -42,7 +43,10 @@ export function seedTemplate(kind, user) {
       walls: [{ x1: 560, z1: 0, x2: 560, z2: 260 }],
       doors: [{ x: 680, z: 600, rot: 0, w: 95 }],
       windows: [{ x: 280, z: 600, rot: 0, w: 160 }, { x: 800, z: 400, rot: 90, w: 140 }],
+      boards: [{ id: 'board1', x: 690, z: 0, rot: 0, flip: false, w: 150, h: 100, y: 150, title: 'Notice board' }],
     });
+    insert('notices', { board_id: 'board1', user_id: user.id, username: user.username, created_at: now(),
+      text: 'Welcome to MinusAT. Click this board to leave a note for everyone who uses the freezer room.' });
     const groups = Object.fromEntries(all('SELECT id, code, color FROM groups').map((g) => [g.code, g]));
     const gid = (code) => groups[code]?.id ?? null;
     const gcol = (code) => groups[code]?.color ?? '#4aa3df';
@@ -58,7 +62,7 @@ export function seedTemplate(kind, user) {
       rack_id: rackId, drawer, pos, name, kind: bk, color: gcol(code), group_id: gid(code), owner_id: user.id,
       created_at: now() });
     const sample = (o) => insert('samples', { type: 'Cryovial', owner_id: user.id, date_stored: today(),
-      last_accessed: today(), created_at: now(), updated_at: now(), unit: 'µL', ...o });
+      last_accessed: today(), accessed_by: user.id, created_at: now(), updated_at: now(), updated_by: user.id, unit: 'µL', ...o });
 
     // ULT-1: racks on tiers 1 and 2, tier 3 kept rack-free for bags.
     const codes = ['JSD', 'OH', 'RA', 'YW', 'EY', 'ED'];

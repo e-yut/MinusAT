@@ -1,5 +1,5 @@
-import { COLORS } from '../shared.js';
-import { h, clear, api, toast, oops, modal, confirmBox, formModal, download, fileToBase64, pickFile, debounce } from '../ui.js';
+import { COLORS, GROUP_PATTERNS, GROUP_EMOJI } from '../shared.js';
+import { h, clear, api, toast, oops, modal, confirmBox, formModal, colorPicker, groupLogo, logoBackground, download, fileToBase64, pickFile, debounce } from '../ui.js';
 import { S, refresh, go, groupOptions, groupPill } from '../app.js';
 
 const TABS = [['users', 'Users'], ['groups', 'Research groups'], ['fields', 'Custom fields'], ['backup', 'Backup'], ['audit', 'Audit log'], ['setup', 'Room template']];
@@ -58,6 +58,28 @@ async function users(el) {
   el.querySelectorAll('.btn.danger').forEach((b) => b.setAttribute('aria-label', 'Delete user'));
 }
 
+function logoPicker(g) {
+  const cur = { color: g.color || COLORS[0], pattern: GROUP_PATTERNS.includes(g.pattern) ? g.pattern : 'solid', emoji: g.emoji || '' };
+  const preview = h('div', { class: 'row', style: { gap: '10px', marginBottom: '8px' } });
+  const pats = h('div', { class: 'swatches', role: 'group', 'aria-label': 'Pattern' });
+  const emoji = h('input', { type: 'text', value: cur.emoji, maxLength: 16, placeholder: 'none', 'aria-label': 'Emoji', style: { width: '90px' }, oninput: () => { cur.emoji = emoji.value.trim(); draw(); } });
+  const setEmoji = (e) => { cur.emoji = e; emoji.value = e; draw(); };
+  function draw() {
+    clear(preview).append(groupLogo(cur, 'big'), h('span', { class: 'pill' }, groupLogo(cur), 'Preview'));
+    clear(pats).append(GROUP_PATTERNS.map((p) => h('button', { type: 'button', class: `swatch${p === cur.pattern ? ' on' : ''}`, title: p, 'aria-label': `Pattern ${p}`, 'aria-pressed': String(p === cur.pattern),
+      style: { background: logoBackground(cur.color, p) }, onclick: () => { cur.pattern = p; draw(); } })));
+  }
+  draw();
+  const wrap = h('div', {}, preview,
+    h('div', { class: 'hint' }, 'Colour'), colorPicker(cur.color, (c) => { cur.color = c; draw(); }),
+    h('div', { class: 'hint', style: { marginTop: '8px' } }, 'Pattern'), pats,
+    h('div', { class: 'hint', style: { marginTop: '8px' } }, 'Emoji (optional) — pick one or type your own'),
+    h('div', { class: 'swatches' }, emoji, h('button', { type: 'button', class: 'btn sm', onclick: () => setEmoji('') }, 'None'),
+      GROUP_EMOJI.map((e) => h('button', { type: 'button', class: 'swatch emo', 'aria-label': `Emoji ${e}`, onclick: () => setEmoji(e) }, e))));
+  wrap.getValue = () => ({ color: cur.color, pattern: cur.pattern, emoji: cur.emoji || null });
+  return wrap;
+}
+
 async function groups(el) {
   const reload = async () => { await refresh(); clear(el); await groups(el); };
   const form = (g) => formModal({
@@ -65,12 +87,12 @@ async function groups(el) {
     fields: [
       { key: 'code', label: 'Group ID *', value: g?.code, attrs: { required: true, maxLength: 20 } },
       { key: 'name', label: 'Full name', value: g?.name, attrs: { maxLength: 80 } },
-      { key: 'color', label: 'Colour', type: 'color', value: g?.color ?? COLORS[S.data.groups.length % COLORS.length] },
+      { key: 'logo', label: 'Logo — colour, pattern and emoji', type: 'custom', full: true, input: logoPicker(g ?? { color: COLORS[S.data.groups.length % COLORS.length] }) },
     ],
-    submit: async (v) => { await api(g ? 'PUT' : 'POST', g ? `/groups/${g.id}` : '/groups', v); toast('Group saved'); await reload(); },
+    submit: async (v) => { await api(g ? 'PUT' : 'POST', g ? `/groups/${g.id}` : '/groups', { code: v.code, name: v.name, ...v.logo }); toast('Group saved'); await reload(); },
   });
   el.append(
-    h('div', { class: 'row', style: { marginBottom: '10px' } }, h('p', { class: 'muted grow' }, 'Every box, bag and sample belongs to a research group. The colour is used for vial caps and labels.'), btn('+ New group', () => form(), 'primary')),
+    h('div', { class: 'row', style: { marginBottom: '10px' } }, h('p', { class: 'muted grow' }, 'Every box, bag and sample belongs to a research group. The logo (colour, pattern and optional emoji) marks the group everywhere; the colour is also used for vial caps.'), btn('+ New group', () => form(), 'primary')),
     table(['Group ID', 'Name', 'Members', ''], S.data.groups.map((g) => h('tr', {},
       h('td', {}, groupPill(g.id)), h('td', {}, g.name || ''),
       h('td', {}, String(S.data.users.filter((u) => u.group_id === g.id).length)),

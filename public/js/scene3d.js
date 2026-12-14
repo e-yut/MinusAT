@@ -24,6 +24,75 @@ export function labelTexture(text, { bg = '#1b2340', fg = '#ffffff', font = 'bol
   return t;
 }
 
+const NOTE_COLORS = ['#fff3a6', '#c9ecff', '#d5f5c0', '#ffd3e0', '#ffe0bd', '#e4d6ff'];
+function wrapText(ctx, text, maxW, maxLines) {
+  const lines = [];
+  for (const para of String(text).split(/\n/)) {
+    let line = '';
+    for (let word of para.split(/\s+/)) {
+      while (ctx.measureText(word).width > maxW && word.length > 1) {
+        let n = word.length - 1;
+        while (n > 1 && ctx.measureText(line ? `${line} ${word.slice(0, n)}` : word.slice(0, n)).width > maxW) n--;
+        lines.push(line ? `${line} ${word.slice(0, n)}` : word.slice(0, n)); line = ''; word = word.slice(n);
+      }
+      const next = line ? `${line} ${word}` : word;
+      if (ctx.measureText(next).width > maxW && line) { lines.push(line); line = word; } else line = next;
+    }
+    lines.push(line);
+  }
+  if (lines.length > maxLines) { lines.length = maxLines; lines[maxLines - 1] = `${lines[maxLines - 1].replace(/.{0,2}$/, '')}…`; }
+  return lines;
+}
+// Cork board with a title strip and the newest notes as sticky notes (text, then "user · date").
+export function boardTexture(board, notes) {
+  const k = Math.min(5, 2048 / Math.max(board.w, board.h));
+  const c = document.createElement('canvas');
+  c.width = Math.round(board.w * k); c.height = Math.round(board.h * k);
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#c9955c'; ctx.fillRect(0, 0, c.width, c.height);
+  ctx.fillStyle = 'rgba(90,55,20,.18)';
+  for (let i = 0; i < c.width * c.height / 900; i++) ctx.fillRect((i * 7919) % c.width, (i * 104729) % c.height, 2, 2);
+  const u = Math.max(10, Math.min(c.width, c.height) / 22);
+  const head = u * 2;
+  ctx.fillStyle = '#1b2340'; ctx.fillRect(0, 0, c.width, head);
+  ctx.fillStyle = '#fff'; ctx.font = `bold ${u * 1.05}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(`📌 ${board.title || 'Notice board'}`, c.width / 2, head / 2 + 1, c.width - u);
+  const gap = u * 0.6;
+  const size = Math.max(u * 6, Math.min(u * 9, (c.height - head - gap * 2)));
+  const cols = Math.max(1, Math.floor((c.width - gap) / (size + gap)));
+  const rows = Math.max(1, Math.floor((c.height - head - gap) / (size + gap)));
+  const nw = (c.width - gap * (cols + 1)) / cols, nh = (c.height - head - gap * (rows + 1)) / rows;
+  const max = cols * rows;
+  const shown = notes.length > max ? notes.slice(0, max - 1) : notes;
+  ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+  if (!notes.length) {
+    ctx.fillStyle = 'rgba(40,25,10,.7)'; ctx.font = `${u * 0.9}px system-ui, sans-serif`; ctx.textAlign = 'center';
+    ctx.fillText('No notes yet — click to add one', c.width / 2, head + (c.height - head) / 2 - u / 2, c.width - u);
+  }
+  const cell = (i) => [gap + (i % cols) * (nw + gap), head + gap + Math.floor(i / cols) * (nh + gap)];
+  shown.forEach((n, i) => {
+    const [x, y] = cell(i);
+    ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.fillRect(x + 3, y + 4, nw, nh);
+    ctx.fillStyle = NOTE_COLORS[n.id % NOTE_COLORS.length]; ctx.fillRect(x, y, nw, nh);
+    ctx.fillStyle = '#e5484d'; ctx.beginPath(); ctx.arc(x + nw / 2, y + u * 0.45, u * 0.25, 0, Math.PI * 2); ctx.fill();
+    const fs = u * 0.72, pad = u * 0.5;
+    ctx.fillStyle = '#1b2340'; ctx.font = `${fs}px system-ui, sans-serif`;
+    const lines = wrapText(ctx, n.text, nw - pad * 2, Math.max(1, Math.floor((nh - u * 2.3) / (fs * 1.25))));
+    lines.forEach((l, j) => ctx.fillText(l, x + pad, y + u * 0.9 + j * fs * 1.25));
+    ctx.fillStyle = '#4a5578'; ctx.font = `italic ${fs * 0.82}px system-ui, sans-serif`;
+    ctx.fillText(`${n.username || '?'} · ${String(n.created_at || '').slice(0, 10)}`, x + pad, y + nh - fs * 1.3, nw - pad * 2);
+  });
+  if (shown.length < notes.length) {
+    const [x, y] = cell(max - 1);
+    ctx.fillStyle = 'rgba(27,35,64,.85)'; ctx.fillRect(x, y, nw, nh);
+    ctx.fillStyle = '#fff'; ctx.font = `bold ${u}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(`+${notes.length - shown.length} more`, x + nw / 2, y + nh / 2, nw - u);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  return t;
+}
+
 // Left button / one finger orbits, middle (or right) button / two fingers pan, wheel / pinch zooms.
 export function setCameraButtons(controls) {
   controls.enablePan = true;
@@ -59,6 +128,8 @@ export class RoomScene {
     this.wallMode = 'solid';
     this.wallParts = [];
     this.wallMats = [];
+    this.boardMode = 'shown';
+    this.boardParts = [];
     this.onDrop = onDrop || (() => {});
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8892b0, 1.5));
     const sun = new THREE.DirectionalLight(0xffffff, 1.6);
@@ -223,6 +294,37 @@ export class RoomScene {
     }
   }
 
+  // 'shown' | 'translucent' | 'hidden' for notice boards.
+  setBoardMode(mode) {
+    this.boardMode = mode;
+    for (const m of this.boardParts) {
+      m.visible = mode !== 'hidden';
+      for (const mat of m.material) {
+        mat.opacity = mode === 'translucent' ? 0.3 : 1;
+        mat.transparent = mode === 'translucent';
+        mat.depthWrite = mode !== 'translucent';
+        mat.needsUpdate = true;
+      }
+    }
+  }
+
+  buildBoards(data) {
+    this.boardParts = [];
+    const plan = data.plan, W = plan.w, D = plan.d;
+    for (const b of plan.boards || []) {
+      const notes = (data.notices || []).filter((n) => n.board_id === b.id).sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)) || y.id - x.id);
+      const frame = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.8 });
+      const face = new THREE.MeshBasicMaterial({ map: boardTexture(b, notes) });
+      const m = new THREE.Mesh(new THREE.BoxGeometry(b.w / 100, b.h / 100, 0.03), [frame, frame, frame, frame, face, face]);
+      const side = (b.rot === 90 ? b.x < W / 2 : b.z < D / 2) ? 1 : -1;
+      const off = 0.03 * side * (b.flip ? -1 : 1);
+      m.position.set(b.x / 100 + (b.rot === 90 ? off : 0), Math.max(b.h / 200 + 0.02, b.y / 100), b.z / 100 + (b.rot === 90 ? 0 : off));
+      m.rotation.y = -THREE.MathUtils.degToRad(b.rot || 0);
+      m.userData = { type: 'board', id: b.id };
+      this.world.add(m); this.boardParts.push(m);
+    }
+  }
+
   setData(data) {
     this.data = data;
     this.drag = null;
@@ -232,6 +334,8 @@ export class RoomScene {
     this.wallParts = []; this.wallMats = [];
     this.buildRoom(data.plan);
     this.setWallMode(this.wallMode);
+    this.buildBoards(data);
+    this.setBoardMode(this.boardMode);
     for (const eq of data.equipment) this.buildFreezer(eq);
     if (this.focusId != null && this.freezers.has(this.focusId)) {
       const f = this.freezers.get(this.focusId);
@@ -518,6 +622,11 @@ export class RoomScene {
     if (hit.type === 'box') { const b = d.boxes.find((x) => x.id === hit.id); return b && `${b.name} · ${b.n} sample${b.n === 1 ? '' : 's'}`; }
     if (hit.type === 'table') { const e = d.equipment.find((x) => x.id === hit.eqId); return e && `Table next to ${e.name}`; }
     if (hit.type === 'bag') { const b = d.bags.find((x) => x.id === hit.id); return b && `Bag: ${b.name} · ${b.n} sample${b.n === 1 ? '' : 's'}`; }
+    if (hit.type === 'board') {
+      const b = (d.plan.boards || []).find((x) => x.id === hit.id);
+      const n = (d.notices || []).filter((x) => x.board_id === hit.id).length;
+      return b && `${b.title || 'Notice board'} · ${n} note${n === 1 ? '' : 's'} — click to read or add`;
+    }
     return null;
   }
 
@@ -531,7 +640,7 @@ export class RoomScene {
 
   pickHit(e) {
     this.setRay(e);
-    const list = [];
+    const list = this.boardMode === 'hidden' ? [] : [...this.boardParts];
     for (const f of this.freezers.values()) { list.push(...f.picks); if (f.eq.id === this.focusId) list.push(...f.innerPicks); }
     const hits = this.ray.intersectObjects(list, false);
     for (const hit of hits) {

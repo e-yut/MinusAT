@@ -1,5 +1,5 @@
 import { BOX_KINDS, SAMPLE_TYPES, capacity, posLabel, rowLetter, cellPos, qrText } from '../shared.js';
-import { h, clear, api, toast, oops, confirmBox, formModal, photoStrip, printLabels, fmtDate } from '../ui.js';
+import { h, clear, api, toast, oops, confirmBox, formModal, groupLogo, photoStrip, printLabels, fmtDate } from '../ui.js';
 import { S, isAdmin, canEdit, byId, refresh, go, groupPill, boxPath, bagPath } from '../app.js';
 import { boxForm, bagForm } from './room.js';
 import { sampleForm, sampleDetail, sampleLabel } from '../sampleui.js';
@@ -212,7 +212,7 @@ export async function render(main, { name, id, query }) {
       if (!samples.length) mainCard.append(h('p', { class: 'muted' }, isBox ? 'This box is empty.' : 'This bag is empty.'));
       mainCard.append(h('div', { class: 'list' }, samples.map((s) => h('div', { class: 'item', role: 'button', tabIndex: 0, style: s.id === hit ? { borderColor: 'var(--warn)' } : {},
         onclick: () => sampleDetail(s.id, reload), onkeydown: (e) => { if (e.key === 'Enter') sampleDetail(s.id, reload); } },
-      h('i', { class: 'dot', style: { background: s.group_color || '#8a94ad' } }),
+      groupLogo({ color: s.group_color, pattern: s.group_pattern, emoji: s.group_emoji }),
       h('div', { class: 'grow', style: { minWidth: 0 } }, h('b', {}, s.sample_id), s.name ? ` — ${s.name}` : '', h('div', { class: 'muted small' }, `${s.type || ''} · ${s.owner || '—'} · ${fmtDate(s.date_stored)}`)),
       s.status === 'out' ? h('span', { class: 'pill', style: { background: 'var(--warn)', color: '#000' } }, 'out') : null, groupPill(s.group_id)))));
     }

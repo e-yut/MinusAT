@@ -12,7 +12,7 @@ db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS groups (
-  id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE, name TEXT, color TEXT);
+  id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE, name TEXT, color TEXT, pattern TEXT NOT NULL DEFAULT 'solid', emoji TEXT);
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE, name TEXT, pass_hash TEXT NOT NULL,
   role TEXT NOT NULL DEFAULT 'user', status TEXT NOT NULL DEFAULT 'pending',
@@ -54,7 +54,9 @@ CREATE TABLE IF NOT EXISTS samples (
   date_stored TEXT, last_accessed TEXT, expiry TEXT, volume REAL, unit TEXT, low_threshold REAL,
   freeze_thaw INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'stored',
   out_by INTEGER REFERENCES users(id) ON DELETE SET NULL, out_at TEXT,
-  notes TEXT, custom TEXT, created_at TEXT, updated_at TEXT);
+  notes TEXT, custom TEXT, created_at TEXT, updated_at TEXT,
+  accessed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL);
 CREATE INDEX IF NOT EXISTS samples_box ON samples(box_id);
 CREATE INDEX IF NOT EXISTS samples_bag ON samples(bag_id);
 CREATE INDEX IF NOT EXISTS samples_sid ON samples(sample_id);
@@ -64,6 +66,10 @@ CREATE TABLE IF NOT EXISTS photos (
   id INTEGER PRIMARY KEY, entity TEXT NOT NULL, entity_id INTEGER NOT NULL, mime TEXT NOT NULL, data BLOB NOT NULL,
   user_id INTEGER, created_at TEXT);
 CREATE INDEX IF NOT EXISTS photos_entity ON photos(entity, entity_id);
+CREATE TABLE IF NOT EXISTS notices (
+  id INTEGER PRIMARY KEY, board_id TEXT NOT NULL, text TEXT NOT NULL,
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL, username TEXT, created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS notices_board ON notices(board_id);
 CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY, ts TEXT NOT NULL, user_id INTEGER, username TEXT, action TEXT NOT NULL,
   entity TEXT, entity_id INTEGER, summary TEXT);
@@ -101,6 +107,22 @@ if (columns('boxes').find((c) => c.name === 'rack_id')?.notnull) {
   } catch (e) { db.exec('ROLLBACK'); throw e; } finally { db.exec('PRAGMA foreign_keys = ON'); }
 }
 
+// v0.6: research-group logos (pattern + emoji) and who last accessed / modified each sample.
+if (!hasColumn('groups', 'pattern')) db.exec("ALTER TABLE groups ADD COLUMN pattern TEXT NOT NULL DEFAULT 'solid'");
+if (!hasColumn('groups', 'emoji')) db.exec('ALTER TABLE groups ADD COLUMN emoji TEXT');
+// Records from before v0.6 take the user of their latest matching log entry, or else the sample owner.
+export function fillSampleUsers() {
+  const latest = (actions) => `COALESCE((SELECT a.user_id FROM audit a JOIN users u ON u.id = a.user_id
+    WHERE a.entity = 'sample' AND a.entity_id = samples.id ${actions} ORDER BY a.id DESC LIMIT 1), owner_id)`;
+  db.exec(`UPDATE samples SET accessed_by = ${latest("AND a.action IN ('create','move','checkout','checkin','duplicate')")} WHERE accessed_by IS NULL;
+    UPDATE samples SET updated_by = ${latest('')} WHERE updated_by IS NULL;`);
+}
+if (!hasColumn('samples', 'accessed_by')) {
+  db.exec(`ALTER TABLE samples ADD COLUMN accessed_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
+    ALTER TABLE samples ADD COLUMN updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL;`);
+  fillSampleUsers();
+}
+
 // v0.4: the 200-place slide box was removed. Boxes of that type are deleted together with their samples
 // (after a safety copy of the whole database). Also runs after a backup made by an older version is restored.
 export function dropRemovedBoxKinds() {
@@ -125,7 +147,7 @@ dropRemovedBoxKinds();
 
 // Order matters for restore (parents before children).
 export const BACKUP_TABLES = ['groups', 'users', 'settings', 'equipment', 'racks', 'boxes', 'bags', 'samples',
-  'custom_fields', 'photos', 'audit'];
+  'custom_fields', 'photos', 'notices', 'audit'];
 
 const clean = (v) => (v === undefined ? null : typeof v === 'boolean' ? (v ? 1 : 0) : v);
 export const all = (sql, ...p) => db.prepare(sql).all(...p.map(clean));
@@ -169,7 +191,7 @@ export const DEFAULT_GROUPS = [
   ['JSD', '#f4b400'], ['OH', '#4aa3df'], ['RA', '#7ac943'], ['YW', '#f06292'],
   ['EY', '#ff8a3d'], ['ED', '#9b6bdf'], ['OP', '#26b6a8'], ['EK', '#e5484d'],
 ];
-export const DEFAULT_PLAN = { w: 600, d: 500, walls: [], doors: [], windows: [] };
+export const DEFAULT_PLAN = { w: 600, d: 500, walls: [], doors: [], windows: [], boards: [] };
 
 if (!get('SELECT 1 x FROM groups LIMIT 1') && !get('SELECT 1 x FROM users LIMIT 1')) {
   for (const [code, color] of DEFAULT_GROUPS) insert('groups', { code, name: `${code} group`, color });

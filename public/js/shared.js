@@ -1,6 +1,6 @@
 // Shared between browser and server.
 export const APP_NAME = 'MinusAT';
-export const APP_VERSION = 'v0.5';
+export const APP_VERSION = 'v0.6';
 
 export const BOX_KINDS = {
   '81': { label: '81-place cryobox (9 × 9)', short: '81', rows: 9, cols: 9 },
@@ -13,7 +13,15 @@ export const BOX_KINDS = {
 };
 
 export const SAMPLE_TYPES = ['Cryovial', 'Loose sample', 'Slide', 'Tube', 'Plate', 'Other'];
-export const COLORS = ['#f4b400', '#4aa3df', '#7ac943', '#f06292', '#ff8a3d', '#9b6bdf', '#26b6a8', '#e5484d', '#8d99ae', '#ffffff'];
+export const COLORS = ['#f4b400', '#4aa3df', '#7ac943', '#f06292', '#ff8a3d', '#9b6bdf', '#26b6a8', '#e5484d', '#8d99ae', '#ffffff',
+  // darker shades
+  '#b8860b', '#1f5f99', '#3f7d20', '#ad1457', '#c2410c', '#5b2a9d', '#0f766e', '#991b1b', '#475569', '#111827',
+  // lighter shades
+  '#ffe08a', '#a9d6f5', '#c5eaa0', '#f8bbd0', '#ffc9a3', '#d3c0f5', '#a7e8df', '#f5a9ab', '#d5dbe5',
+  // extras
+  '#8b5a2b', '#00bcd4', '#cddc39', '#3f51b5', '#e040fb'];
+export const GROUP_PATTERNS = ['solid', 'stripes', 'diagonal', 'dots', 'checks', 'split', 'cross', 'ring'];
+export const GROUP_EMOJI = ['🧬', '🧪', '🔬', '🧫', '🦠', '🧠', '🫀', '🩸', '💊', '🐭', '🐟', '🪰', '🌱', '🍄', '⚗️', '🧲', '❄️', '🔥', '⭐', '🌙', '⚡', '💎', '🚀', '🦉'];
 
 // Row letters skip "I" so it is never confused with 1.
 const ROWS = 'ABCDEFGHJKLMNOPQRSTUVWXYZ';

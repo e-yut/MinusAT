@@ -1,4 +1,4 @@
-# MinusAT v0.5
+# MinusAT v0.6
 
 ULT freezer sample utility: catalogue, organise and retrieve samples in −80 °C / −20 °C storage, with an explorable 3D freezer room. Designed for ILS1 3rd.
 
@@ -68,6 +68,19 @@ The tutorial can be replayed any time from the user menu.
 - **Drag bags anywhere free** - drag a bag (side panel at any time, 3D view with *Lock view* on) onto free shelf space, the loose-bag area or a side table.
 - **Drawers open by themselves** - while dragging a box, hold it over a drawer and the drawer opens so the box can be dropped into a place; it closes again when the box moves away.
 - Fixed *Cannot access 'DROPS' before initialization* when re-opening the freezer room.
+
+### New in v0.6
+
+- **Who and when** - the Samples list shows *Last accessed* and *Last modified* with the user who did it (also in the sample details and the CSV/Excel export).
+- **Sortable columns** - click any column heading in a sample list to sort A-Z or oldest first; click again to reverse.
+- **Clear filters** - one button resets the search and the research group, freezer, sample type and status filters.
+- **Notice boards** - an admin places a board on a wall in the floor plan editor (*Notice board* tool) and sets its width, height and height above the floor. Everyone can click a board in the 3D room to read notes and pin their own; the user name and date are added automatically. Authors and admins can delete notes. The *Notices* button shows the boards, makes them translucent or hides them.
+- **Group logos** - research groups get a logo: 34 colours and shades (or any custom colour), 8 patterns and an optional emoji.
+- **One-click update** - `online\update.bat` downloads the newest version from GitHub and keeps the data.
+
+## Updating
+
+Close MinusAT, double-click `online\update.bat`, then start MinusAT again. Only the program files are replaced; `data\`, `runtime\` and `online\state\` stay as they are, and a copy of the database is put in `online\state\before-update-...` first. The database is upgraded automatically on the next start.
 
 ## Online access (optional)
 
